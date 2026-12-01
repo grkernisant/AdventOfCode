@@ -31,7 +31,13 @@ class Day01Test extends TestCase
         foreach ($expectedInput as $key => $value) {
             $this->assertContains($value, $result);
         }
+        $this->assertEquals(186276, $common_ids->getMultiCommonIds($result, 3));
 
-        $this->assertEquals(186276, $common_ids->getMultiCommonIds(3));
+        $expectedInput = [45, 55, 78];
+        $result = $common_ids->getLeastCommonIDs(3);
+        foreach ($expectedInput as $key => $value) {
+            $this->assertContains($value, $result);
+        }
+        $this->assertEquals(193050, $common_ids->getMultiCommonIds($result, 3));
     }
 }

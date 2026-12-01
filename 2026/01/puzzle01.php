@@ -58,7 +58,10 @@ class Main
         // Main logic here
         //** array<int> */
         $commonIdList = new CommonIdList($this->parser->getInput());
-        echo sprintf("Part 1: %d\n", $commonIdList->getMultiCommonIds(3)), PHP_EOL;
+        $most_common_ids = $commonIdList->getMostCommonIDs(3);
+        $least_common_ids = $commonIdList->getLeastCommonIDs(3);
+        echo sprintf("Part 1: %d\n", $commonIdList->getMultiCommonIds($most_common_ids, 3)), PHP_EOL;
+        echo sprintf("Part 2: %d\n", $commonIdList->getMultiCommonIds($least_common_ids, 3)), PHP_EOL;
     }
 
     private function runTest(): bool
@@ -85,18 +88,36 @@ class CommonIdList
     }
 
     /** @return array<int> */
-    public function getMostCommonIDs(int $count = 3): array
+    public function getCommonIDs(int $count = 3): array
     {
         $nums = array_map(fn($item) => (int) $item, $this->common_ids);
         $counts = array_count_values($nums);
         arsort($counts);
-        return array_slice(array_keys($counts), 0, $count);
+        return $counts;
     }
 
-    public function getMultiCommonIds(int $count = 3): int
+    /** @return array<int> */
+    public function getLeastCommonIDs(int $count = 3): array
     {
-        $nums = $this->getMostCommonIDs($count);
-        return array_reduce($nums, fn($carry, $item) => $carry * $item, 1);
+        $counts = $this->getCommonIDs($count);
+        $size = count($counts);
+        return $count < $size
+            ? array_slice(array_keys($counts), -1 * $count)
+            : array_keys($counts);
+    }
+
+    /** @return array<int> */
+    public function getMostCommonIDs(int $count = 3): array
+    {
+        $counts = $this->getCommonIDs($count);
+        $size = count($counts);
+        $limit = min($count, $size);
+        return array_slice(array_keys($counts), 0, $limit);
+    }
+
+    public function getMultiCommonIds(array $list, int $count = 3): int
+    {
+        return array_reduce($list, fn($carry, $item) => $carry * $item, 1);
     }
 }
 
