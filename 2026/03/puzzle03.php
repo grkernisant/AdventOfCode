@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 error_reporting(E_ALL);
+ini_set('memory_limit', '4G');
 require_once __DIR__ . '/../utils.php';
 
 use Grk\Array\MapTrait;
@@ -108,7 +109,7 @@ class Forest
     private function addPointWithVectorToCache(PointWithVector $pwb): bool
     {
         if (!$this->hasPointWithVectorInCache($pwb)) {
-            self::$VECTOR_CACHE[] = $pwb->toKey();
+            self::$VECTOR_CACHE[$pwb->toKey()] = true;
             return true;
         }
 
@@ -254,7 +255,7 @@ class Forest
     private function hasPointWithVectorInCache(PointWithVector $pwv): bool
     {
         $cache_key = $pwv->toKey();
-        return in_array(needle: $cache_key, haystack: self::$VECTOR_CACHE);
+        return isset(self::$VECTOR_CACHE[$cache_key]);
     }
 
     private function parse(): void
