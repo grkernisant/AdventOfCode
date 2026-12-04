@@ -1,7 +1,7 @@
 <?php
 
 declare(strict_types= 1);
-namespace Grk\Array;
+namespace Grk\Data\Structure\Array;
 
 use Grk\Math\Geometry\Point2D;
 

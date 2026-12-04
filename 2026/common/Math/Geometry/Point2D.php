@@ -3,7 +3,7 @@
 declare(strict_types=1);
 namespace Grk\Math\Geometry;
 
-use Grk\Array\SortedByTrait;
+use Grk\Data\Structure\Array\SortedByTrait;
 
 class Point2D extends Element2D
 {
