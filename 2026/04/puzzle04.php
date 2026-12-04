@@ -58,6 +58,8 @@ class Main
         // Main logic here
         $bl = new BarcodeList($this->parser->getInput());
         echo sprintf("Part 1: %d\n", $bl->total_instructions);
+        $long = new BarcodeList($bl->zipped());
+        echo sprintf("Part 2: %d\n", $long->total_instructions);
     }
 
     private function runTest(): bool
@@ -77,10 +79,10 @@ class BarcodeList
 {
     public int $total_instructions;
 
-    public function __construct(array $barcodes)
+    public function __construct(public array $barcodes)
     {
         $this->total_instructions = array_reduce(
-            $barcodes,
+            $this->barcodes,
             function($carry, $barcode) {
                 $b = new Barcode($barcode);
                 $carry+= $b->shortest_sequence;
@@ -89,6 +91,14 @@ class BarcodeList
             },
             0
         );
+    }
+
+    public function zipped(): array
+    {
+        if (count($this->barcodes) === 1) return $this->barcodes;
+
+        $zipped = implode('', $this->barcodes);
+        return [$zipped];
     }
 }
 

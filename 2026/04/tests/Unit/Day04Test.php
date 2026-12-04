@@ -3,13 +3,11 @@
 declare(strict_types=1);
 namespace Tests\Unit;
 
-use BarcodeList;
-
 \define('TEST_MODE', 'TEST_MODE');
 require_once(__DIR__ . '/../../puzzle04.php');
 
 use Barcode;
-use BaracodeList;
+use BarcodeList;
 use PHPUnit\Framework\TestCase;
 
 use function trimIndent;
@@ -52,5 +50,32 @@ class Day04Test extends TestCase
 
         $bl = new BarcodeList($this->getFileInput('../../test'));
         $this->assertEquals(16, $bl->total_instructions);
+    }
+
+    public function testCanParseLongBarCode(): void
+    {
+        $input = <<<BARCODE
+            rro??
+            ?g
+            ?g???
+            ??r?????
+            ??g?
+            ??
+            yy?v?o
+            ???v
+            b?g??
+            ?y??v?or
+            ????r?o
+            ??
+            ?????
+            ?r??v?r
+        BARCODE;
+        $singleLine = 'rro???g?g?????r???????g???yy?v?o???vb?g???y??v?or????r?o????????r??v?r';
+
+        $bl = new BarcodeList($this->getStringInput($input));
+        $this->assertEquals($singleLine, $bl->zipped()[0]);
+
+        $long = new BarcodeList($bl->zipped());
+        $this->assertEquals(16, $long->total_instructions);
     }
 }
