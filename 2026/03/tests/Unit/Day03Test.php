@@ -117,12 +117,12 @@ class Day03Test extends TestCase
                 $f = Forest::from($in_formatted);
                 $this->assertEquals(
                     $nbExpected,
-                    $f->squares_count,
+                    $f->getSquaresOrthoCount(),
                     \sprintf(
                         "Found %d squares:%s\nin\n%s",
-                        $f->squares_count,
+                        $f->getSquaresOrthoCount(),
                         array_reduce(
-                            $f->squares,
+                            $f->getSquaresOrtho(),
                             fn($carry, $item) => \sprintf("%s\n  - %s", $carry, $item->getName()),
                             ""
                         ),
@@ -131,8 +131,6 @@ class Day03Test extends TestCase
                 );
             }
         }
-
-        $this->assertTrue(true);
     }
 
     public function testComputeSquareOfTreesWithAngles(): void
@@ -218,15 +216,15 @@ class Day03Test extends TestCase
         foreach ($expectedResults as $nbExpected => $inputs) {
             foreach ($inputs as $input) {
                 $in_formatted = $this->getStringInput($input);
-                $f = Forest::from($in_formatted, SearchSquareType::ANY_ANGLE);
+                $f = Forest::from($in_formatted, SearchSquareType::ALL);
                 $this->assertEquals(
                     $nbExpected,
-                    $f->squares_count,
+                    $f->getSquaresCount(),
                     \sprintf(
                         "Found %d squares:%s\nin\n%s",
-                        $f->squares_count,
+                        $f->getSquaresCount(),
                         array_reduce(
-                            $f->squares,
+                            $f->getSquares(),
                             fn($carry, $item) => \sprintf("%s\n  - %s", $carry, $item->getName()),
                             ""
                         ),
@@ -285,12 +283,12 @@ class Day03Test extends TestCase
                 $f = Forest::from($in_formatted);
                 $this->assertEquals(
                     $nbExpected - 1,
-                    $f->squares_count,
+                    $f->getSquaresOrthoCount(),
                     \sprintf(
                         "Found %d squares:%s\nin\n%s",
-                        $f->squares_count,
+                        $f->getSquaresOrthoCount(),
                         array_reduce(
-                            $f->squares,
+                            $f->getSquaresOrtho(),
                             fn($carry, $item) => \sprintf("%s\n  - %s", $carry, $item->getName()),
                             ""
                         ),
@@ -298,15 +296,15 @@ class Day03Test extends TestCase
                     )
                 );
 
-                $f->setSearchSquareType(SearchSquareType::ANY_ANGLE);
+                $f->setSearchSquareType(SearchSquareType::AT_ANGLE);
                 $this->assertEquals(
                     $nbExpected,
-                    $f->squares_count,
+                    $f->getSquaresCount(),
                     \sprintf(
                         "Found %d squares:%s\nin\n%s",
-                        $f->squares_count,
+                        $f->getSquaresCount(),
                         array_reduce(
-                            $f->squares,
+                            $f->getSquares(),
                             fn($carry, $item) => \sprintf("%s\n  - %s", $carry, $item->getName()),
                             ""
                         ),

@@ -63,9 +63,9 @@ class Main
 
         // Main logic here
         $f = Forest::from($this->parser->getInput());
-        echo sprintf("Part 1: %d\n", $f->squares_count);
-        $f->setSearchSquareType(SearchSquareType::ANY_ANGLE);
-        echo sprintf("Part 2: %d\n", $f->squares_count);
+        echo sprintf("Part 1: %d\n", $f->getSquaresCount());
+        $f->setSearchSquareType(SearchSquareType::AT_ANGLE);
+        echo sprintf("Part 2: %d\n", $f->getSquaresCount());
     }
 
     private function runTest(): bool
@@ -90,11 +90,11 @@ class Forest
     public int $cols;
     public int $rows;
 
-    public array $squares;
-    public int $squares_count;
+    public array $squares_ortho;
+    public array $squares_angled;
     public array $trees;
     public int $trees_count;
-
+    public bool $trees_counted;
 
     private function __construct(
         public array $map,
@@ -120,11 +120,12 @@ class Forest
         self::$VECTOR_CACHE = [];
     }
 
-    private function countSquares(): void
+    private function countSquaresOrtho(): void
     {
         if ($this->cols < 2 || $this->rows < 2)  return;
         if ($this->trees_count < 4) return;
 
+        $this->resetSquaresOrtho();
         foreach (range(0, $this->rows-2) as $y) {
             $row = $this->getTreePositionsOnRow($y);
             if (count($row) > 1) {
@@ -137,22 +138,21 @@ class Forest
                         $tr = $row[$p_end];
                         $sq_tree = $this->findSquareOfTreesAt($tl, $tr);
                         if ($sq_tree !== null) {
-                            $this->squares[$sq_tree->getName()] = $sq_tree;
+                            $this->squares_ortho[$sq_tree->getName()] = $sq_tree;
                         }
                     }
                 }
             }
         }
-
-        $this->squares_count = count($this->squares);
     }
 
-    private function countSquaresAtAnyAngle(): void
+    private function countSquaresAtAngle(): void
     {
         if ($this->cols < 2 || $this->rows < 2)  return;
         if ($this->trees_count < 4) return;
 
         $this->clearPointWithVectorCache();
+        $this->resetSquaresAngled();
         // from every tree get a vector to another and rotate 3 times...
         foreach($this->trees as $src_tree) {
             $src_tree_key = $src_tree->toKey();
@@ -162,16 +162,15 @@ class Forest
                 $origin_vector = Vector::from($src_tree, $dst_tree);
                 $sq_tree = $this->findAngledSquareOfTreesAt($src_tree, $origin_vector);
                 if ($sq_tree !== null) {
-                    $this->squares[$sq_tree->getName()] = $sq_tree;
+                    $this->squares_angled[$sq_tree->getName()] = $sq_tree;
                 }
             }
         }
-
-        $this->squares_count = count($this->squares);
     }
 
     private function countTrees(): void
     {
+        $this->resetTrees();
         foreach(range(0, $this->rows-1) as $y) {
             $line = array_filter(
                 $this->map[$y],
@@ -183,10 +182,14 @@ class Forest
         }
 
         $this->trees_count = count($this->trees);
+        $this->trees_counted = true;
     }
 
     private function findAngledSquareOfTreesAt(Point $p, Vector $v): ?SquareOfTrees
     {
+        //perf: do not count orthogonal view here
+        if ($v->isOrthogonal()) return null;
+
         $pwv = new PointWithVector(origin: $p, direction: $v);
         if (!$this->addPointWithVectorToCache($pwv)) return null;
 
@@ -232,6 +235,36 @@ class Forest
             : null;
     }
 
+    public function getSquares(): array
+    {
+        return [... $this->squares_angled, ... $this->squares_ortho];
+    }
+
+    public function getSquaresAngled(): array
+    {
+        return $this->squares_angled;
+    }
+
+    public function getSquaresAngledCount(): int
+    {
+        return count($this->squares_angled);
+    }
+
+    public function getSquaresCount(): int
+    {
+        return $this->getSquaresAngledCount() + $this->getSquaresOrthoCount();
+    }
+
+    public function getSquaresOrtho(): array
+    {
+        return $this->squares_ortho;
+    }
+
+    public function getSquaresOrthoCount(): int
+    {
+        return count($this->squares_ortho);
+    }
+
     private function getTreePositionsOnColumn(int $c): array
     {
         if (clamp($c, min: 0, max: $this->cols - 1) !== $c) return [];
@@ -260,26 +293,49 @@ class Forest
 
     private function parse(): void
     {
-        $this->countTrees();
-        if ($this->search_square_type === SearchSquareType::ORTHOGONAL) {
-            $this->countSquares();
-        } else {
-            $this->countSquaresAtAnyAngle();
+        if (!$this->trees_counted) $this->countTrees();
+
+        if ($this->search_square_type === SearchSquareType::ORTHOGONAL || $this->search_square_type === SearchSquareType::ALL) {
+            $this->countSquaresOrtho();
+        }
+
+        if ($this->search_square_type === SearchSquareType::AT_ANGLE || $this->search_square_type === SearchSquareType::ALL) {
+            $this->countSquaresAtAngle();
         }
     }
 
     private function reset(): void
     {
-        $this->squares = [];
-        $this->squares_count = 0;
+        $this->resetTrees();
+        $this->resetSquares();
+    }
+
+    private function resetSquares(): void
+    {
+        $this->resetSquaresAngled();
+        $this->resetSquaresOrtho();
+    }
+
+    private function resetSquaresAngled(): void
+    {
+        $this->squares_angled = [];
+    }
+
+    private function resetSquaresOrtho(): void
+    {
+        $this->squares_ortho = [];
+    }
+
+    private function resetTrees(): void
+    {
         $this->trees = [];
         $this->trees_count = 0;
+        $this->trees_counted = false;
     }
 
     public function setSearchSquareType(SearchSquareType $sst): void
     {
         if ($this->search_square_type !== $sst) {
-            $this->reset();
             $this->search_square_type = $sst;
             $this->parse();
         }
@@ -361,7 +417,8 @@ enum ForestElement: string
 }
 
 enum SearchSquareType {
-    case ANY_ANGLE;
+    case ALL;
+    case AT_ANGLE;
     case ORTHOGONAL;
 }
 
