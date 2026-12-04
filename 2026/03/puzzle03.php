@@ -9,6 +9,8 @@ use Grk\Array\SortedByTrait;
 use Grk\IO\File\Parser;
 use Grk\IO\Logger;
 use Grk\Math\Geometry\Point2D as Point;
+use Grk\Math\Geometry\PointWithVector2D as PointWithVector;
+use Grk\Math\Geometry\Vector2D as Vector;
 
 class Main
 {
@@ -61,6 +63,8 @@ class Main
         // Main logic here
         $f = Forest::from($this->parser->getInput());
         echo sprintf("Part 1: %d\n", $f->squares_count);
+        $f->setSearchSquareType(SearchSquareType::ANY_ANGLE);
+        echo sprintf("Part 2: %d\n", $f->squares_count);
     }
 
     private function runTest(): bool
@@ -80,30 +84,45 @@ class Forest
 {
     use MapTrait, SortedByTrait;
 
+    private static array $VECTOR_CACHE = [];
+
     public int $cols;
     public int $rows;
 
     public array $squares;
     public int $squares_count;
     public array $trees;
-    public int $tree_count;
+    public int $trees_count;
+
 
     private function __construct(
-        public array $map
+        public array $map,
+        public SearchSquareType $search_square_type = SearchSquareType::ORTHOGONAL,
     ) {
         $this->rows = count($this->map);
         $this->cols = count($this->map[0]);
-        $this->squares = [];
-        $this->squares_count = 0;
-        $this->trees = [];
-        $this->tree_count = 0;
-
+        $this->reset();
         $this->parse();
+    }
+
+    private function addPointWithVectorToCache(PointWithVector $pwb): bool
+    {
+        if (!$this->hasPointWithVectorInCache($pwb)) {
+            self::$VECTOR_CACHE[] = $pwb->toKey();
+            return true;
+        }
+
+        return false;
+    }
+
+    private function clearPointWithVectorCache(): void {
+        self::$VECTOR_CACHE = [];
     }
 
     private function countSquares(): void
     {
         if ($this->cols < 2 || $this->rows < 2)  return;
+        if ($this->trees_count < 4) return;
 
         foreach (range(0, $this->rows-2) as $y) {
             $row = $this->getTreePositionsOnRow($y);
@@ -115,11 +134,34 @@ class Forest
                     $tl = $row[$p_start];
                     for($p_end = $p_start + 1; $p_end < $l; $p_end++) {
                         $tr = $row[$p_end];
-                        $sq_tree = $this->foundTreeAt($tl, $tr);
+                        $sq_tree = $this->findSquareOfTreesAt($tl, $tr);
                         if ($sq_tree !== null) {
                             $this->squares[$sq_tree->getName()] = $sq_tree;
                         }
                     }
+                }
+            }
+        }
+
+        $this->squares_count = count($this->squares);
+    }
+
+    private function countSquaresAtAnyAngle(): void
+    {
+        if ($this->cols < 2 || $this->rows < 2)  return;
+        if ($this->trees_count < 4) return;
+
+        $this->clearPointWithVectorCache();
+        // from every tree get a vector to another and rotate 3 times...
+        foreach($this->trees as $src_tree) {
+            $src_tree_key = $src_tree->toKey();
+            foreach($this->trees as $dst_tree) {
+                if ($dst_tree->toKey() === $src_tree_key) continue;
+
+                $origin_vector = Vector::from($src_tree, $dst_tree);
+                $sq_tree = $this->findAngledSquareOfTreesAt($src_tree, $origin_vector);
+                if ($sq_tree !== null) {
+                    $this->squares[$sq_tree->getName()] = $sq_tree;
                 }
             }
         }
@@ -139,7 +181,54 @@ class Forest
             }
         }
 
-        $this->tree_count = count($this->trees);
+        $this->trees_count = count($this->trees);
+    }
+
+    private function findAngledSquareOfTreesAt(Point $p, Vector $v): ?SquareOfTrees
+    {
+        $pwv = new PointWithVector(origin: $p, direction: $v);
+        if (!$this->addPointWithVectorToCache($pwv)) return null;
+
+        $square_coords = [$p];
+        foreach(range(1, 3) as $index) {
+            $square_coords[$index] = $square_coords[$index-1]->addVector($v);
+            $v = $v->rotate90Clockwise();
+            $pwv = new PointWithVector(origin: $square_coords[$index], direction: $v);
+            if (!$this->addPointWithVectorToCache($pwv)) break;
+        }
+        if (count($square_coords) < 4) return null;
+
+        // check for a tree at all points
+        /** @var array<int, Point> */
+        $coords = array_filter(
+            array_map(fn(Point $p) => $this->getMap($p), $square_coords),
+            fn($e) => $e === ForestElement::Tree->value
+        );
+
+        return count($coords) === 4
+            ? SquareOfTrees::from($square_coords)
+            : null;
+    }
+
+    private function findSquareOfTreesAt(Point $tl, Point $tr): ?SquareOfTrees
+    {
+        if ($tl->y !== $tr->y) return null;
+        if ($tr->x < $tl->x) return null;
+
+        $d = $tr->x - $tl->x;
+        $bl = new Point($tl->x, $tl->y + $d);
+        $br = new Point($tr->x, $tr->y + $d);
+
+        // check for a tree at all points
+        /** @var array<int, Point> */
+        $coords = array_filter(
+            array_map(fn(Point $p) => $this->getMap($p), [$tl, $tr, $br, $bl]),
+            fn($e) => $e === ForestElement::Tree->value
+        );
+
+        return count($coords) === 4
+            ? new SquareOfTrees(tl: $tl, tr: $tr, br: $br, bl: $bl)
+            : null;
     }
 
     private function getTreePositionsOnColumn(int $c): array
@@ -162,41 +251,49 @@ class Forest
         );
     }
 
-    private function foundTreeAt(Point $tl, Point $tr): ?SquareOfTrees
+    private function hasPointWithVectorInCache(PointWithVector $pwv): bool
     {
-        if ($tl->y !== $tr->y) return null;
-        if ($tr->x < $tl->x) return null;
-
-        $d = $tr->x - $tl->x;
-        $bl = new Point($tl->x, $tl->y + $d);
-        $br = new Point($tr->x, $tr->y + $d);
-
-        // check for a tree at all points
-        /** @var array<int, Point> */
-        $coords = array_filter(
-            array_map(fn(Point $p) => $this->getMap($p), [$tl, $tr, $br, $bl]),
-            fn($e) => $e === ForestElement::Tree->value
-        );
-
-        return count($coords) === 4
-            ? new SquareOfTrees(tl: $tl, tr: $tr, br: $br, bl: $bl)
-            : null;
+        $cache_key = $pwv->toKey();
+        return in_array(needle: $cache_key, haystack: self::$VECTOR_CACHE);
     }
 
     private function parse(): void
     {
         $this->countTrees();
-        $this->countSquares();
+        if ($this->search_square_type === SearchSquareType::ORTHOGONAL) {
+            $this->countSquares();
+        } else {
+            $this->countSquaresAtAnyAngle();
+        }
+    }
+
+    private function reset(): void
+    {
+        $this->squares = [];
+        $this->squares_count = 0;
+        $this->trees = [];
+        $this->trees_count = 0;
+    }
+
+    public function setSearchSquareType(SearchSquareType $sst): void
+    {
+        if ($this->search_square_type !== $sst) {
+            $this->reset();
+            $this->search_square_type = $sst;
+            $this->parse();
+        }
     }
 
     /**
      * @param array<int,string> $lines
      * @return Forest
      */
-    public static function from(array $lines): Forest
-    {
+    public static function from(
+        array $lines,
+        SearchSquareType $sst = SearchSquareType::ORTHOGONAL,
+    ): Forest {
         $grid = array_map(fn($line) => str_split($line), $lines);
-        return new Forest($grid);
+        return new Forest($grid, $sst);
     }
 }
 
@@ -230,12 +327,41 @@ class SquareOfTrees
             $this->bl->toKey(),
         );
     }
+
+    /**
+     * Summary of from
+     * @param array<int, Point> $points
+     * @return null | SquareOfTrees
+     */
+    public static function from(array $points): ?SquareOfTrees
+    {
+        if (count($points) !== 4) return null;
+
+        $ordered = [... $points];
+        $sequence = [... $points];
+        usort($ordered, [get_class($ordered[0]), 'sortByX']);
+        while ($sequence[0]->toKey() !== $ordered[0]->toKey()) {
+            $seq = array_shift($sequence);
+            array_push($sequence, $seq);
+        }
+        return new SquareOfTrees(
+            tl: $sequence[0],
+            tr: $sequence[1],
+            br: $sequence[2],
+            bl: $sequence[3],
+        );
+    }
 }
 
 enum ForestElement: string
 {
     case Tree = '#';
     case Groud = '.';
+}
+
+enum SearchSquareType {
+    case ANY_ANGLE;
+    case ORTHOGONAL;
 }
 
 try {

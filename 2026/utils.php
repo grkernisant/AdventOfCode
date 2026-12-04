@@ -2,11 +2,18 @@
 
 declare(strict_types= 1);
 
-require_once __DIR__ . '/./common/Array/SortedByTrait.php';
-require_once __DIR__ . '/./common/Array/MapTrait.php';
-require_once __DIR__ . '/./common/IO/Logger.php';
-require_once __DIR__ . '/./common/IO/File/Parser.php';
-require_once __DIR__ . '/./common/Math/Geometry/Point2D.php';
+# >>> autoclass map
+require_once __DIR__ . '/common/Math/Geometry/Element2DInterface.php';
+require_once __DIR__ . '/common/Array/SortedByTrait.php';
+require_once __DIR__ . '/common/Array/MapTrait.php';
+require_once __DIR__ . '/common/IO/Console/ColoredOutput.php';
+require_once __DIR__ . '/common/IO/File/Parser.php';
+require_once __DIR__ . '/common/IO/Logger.php';
+require_once __DIR__ . '/common/Math/Geometry/Element2D.php';
+require_once __DIR__ . '/common/Math/Geometry/Point2D.php';
+require_once __DIR__ . '/common/Math/Geometry/PointWithVector2D.php';
+require_once __DIR__ . '/common/Math/Geometry/Vector2D.php';
+# <<< autoclass map
 
 if (!function_exists('clamp')) {
     function clamp(mixed $value, mixed $min, mixed $max): mixed {

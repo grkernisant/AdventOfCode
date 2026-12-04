@@ -1,0 +1,24 @@
+<?php
+
+declare(strict_types= 1);
+
+namespace Grk\Math\Geometry;
+
+class Element2D implements Element2DInterface
+{
+    public function __construct(public int $x, public int $y) {}
+
+    public function getX(): int { return $this->x; }
+    public function getY(): int { return $this->y; }
+
+    public function __toString(): string
+    {
+        $classname = static::class;
+        return \sprintf("%s(%d,%d)", $classname, $this->x, $this->y);
+    }
+
+    public function toKey(string $prefix = ""): string
+    {
+        return \sprintf("%s(%d,%d)", $prefix, $this->x, $this->y);
+    }
+}

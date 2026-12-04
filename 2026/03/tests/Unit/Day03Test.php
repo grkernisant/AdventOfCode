@@ -7,8 +7,10 @@ namespace Tests\Unit;
 require_once(__DIR__ . '/../../puzzle03.php');
 
 use Forest;
+use SearchSquareType;
 use PHPUnit\Framework\TestCase;
-use function clamp;
+
+use function trimIndent;
 
 class Day03Test extends TestCase
 {
@@ -110,7 +112,6 @@ class Day03Test extends TestCase
             30 => $_30,
         ];
         foreach ($expectedResults as $nbExpected => $inputs) {
-            // echo sprintf("Checking %d with %d inputs", $nbExpected, count($inputs)) . PHP_EOL;
             foreach ($inputs as $input) {
                 $in_formatted = $this->getStringInput($input);
                 $f = Forest::from($in_formatted);
@@ -132,5 +133,187 @@ class Day03Test extends TestCase
         }
 
         $this->assertTrue(true);
+    }
+
+    public function testComputeSquareOfTreesWithAngles(): void
+    {
+        $singles = [
+            <<<FOREST
+                #...#
+                .....
+                .....
+                .....
+                #...#
+            FOREST,
+            <<<FOREST
+                .#...
+                ....#
+                .....
+                #....
+                ...#.
+            FOREST,
+            <<<FOREST
+                ..#..
+                .....
+                #...#
+                .....
+                ..#..
+            FOREST,
+            <<<FOREST
+                ....#..
+                .......
+                #......
+                .......
+                ......#
+                .......
+                ..#....
+            FOREST
+        ];
+        $fives = [
+            <<<FOREST
+                #.###
+                .##.#
+                ##.##
+                .#.#.
+                .##.#
+            FOREST
+        ];
+        $sixes = [
+            <<<FOREST
+                #..#..#
+                .......
+                .......
+                #..#..#
+                .......
+                .......
+                #..#..#
+            FOREST,
+            <<<FOREST
+                ..#....
+                ....#..
+                .#....#
+                ...#...
+                #....#.
+                ..#....
+                ....#..
+            FOREST,
+        ];
+        $_196 = [
+            <<<FOREST
+                #######
+                #######
+                #######
+                #######
+                #######
+                #######
+                #######
+            FOREST
+        ];
+        $expectedResults = [
+            1 => $singles,
+            6 => $sixes,
+            5 => $fives,
+            196 => $_196,
+        ];
+        foreach ($expectedResults as $nbExpected => $inputs) {
+            foreach ($inputs as $input) {
+                $in_formatted = $this->getStringInput($input);
+                $f = Forest::from($in_formatted, SearchSquareType::ANY_ANGLE);
+                $this->assertEquals(
+                    $nbExpected,
+                    $f->squares_count,
+                    \sprintf(
+                        "Found %d squares:%s\nin\n%s",
+                        $f->squares_count,
+                        array_reduce(
+                            $f->squares,
+                            fn($carry, $item) => \sprintf("%s\n  - %s", $carry, $item->getName()),
+                            ""
+                        ),
+                        implode("\n", $in_formatted)
+                    )
+                );
+            }
+        }
+    }
+
+    public function testCanSwitchSearchSquareType(): void
+    {
+        $singles = [
+            <<<FOREST
+                .#...
+                ....#
+                .....
+                #....
+                ...#.
+            FOREST,
+            <<<FOREST
+                ..#..
+                .....
+                #...#
+                .....
+                ..#..
+            FOREST,
+            <<<FOREST
+                ....#..
+                .......
+                #......
+                .......
+                ......#
+                .......
+                ..#....
+            FOREST
+        ];
+        $sixes = [
+            <<<FOREST
+                #..#..#
+                .......
+                .......
+                #..#..#
+                .......
+                .......
+                #..#..#
+            FOREST,
+        ];
+        $expectedResults = [
+            1 => $singles,
+            6 => $sixes,
+        ];
+        foreach ($expectedResults as $nbExpected => $inputs) {
+            foreach ($inputs as $input) {
+                $in_formatted = $this->getStringInput($input);
+                $f = Forest::from($in_formatted);
+                $this->assertEquals(
+                    $nbExpected - 1,
+                    $f->squares_count,
+                    \sprintf(
+                        "Found %d squares:%s\nin\n%s",
+                        $f->squares_count,
+                        array_reduce(
+                            $f->squares,
+                            fn($carry, $item) => \sprintf("%s\n  - %s", $carry, $item->getName()),
+                            ""
+                        ),
+                        implode("\n", $in_formatted)
+                    )
+                );
+
+                $f->setSearchSquareType(SearchSquareType::ANY_ANGLE);
+                $this->assertEquals(
+                    $nbExpected,
+                    $f->squares_count,
+                    \sprintf(
+                        "Found %d squares:%s\nin\n%s",
+                        $f->squares_count,
+                        array_reduce(
+                            $f->squares,
+                            fn($carry, $item) => \sprintf("%s\n  - %s", $carry, $item->getName()),
+                            ""
+                        ),
+                        implode("\n", $in_formatted)
+                    )
+                );
+            }
+        }
     }
 }
