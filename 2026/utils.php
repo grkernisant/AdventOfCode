@@ -4,8 +4,9 @@ declare(strict_types= 1);
 
 # >>> autoclass map
 require_once __DIR__ . '/common/Math/Geometry/Element2DInterface.php';
-require_once __DIR__ . '/common/Array/SortedByTrait.php';
-require_once __DIR__ . '/common/Array/MapTrait.php';
+require_once __DIR__ . '/common/Data/Structure/Array/SortedByTrait.php';
+require_once __DIR__ . '/common/Data/Structure/Array/MapTrait.php';
+require_once __DIR__ . '/common/Data/Structure/Hash/HashTrieStorage.php';
 require_once __DIR__ . '/common/IO/Console/ColoredOutput.php';
 require_once __DIR__ . '/common/IO/File/Parser.php';
 require_once __DIR__ . '/common/IO/Logger.php';

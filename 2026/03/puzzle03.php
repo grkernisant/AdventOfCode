@@ -5,8 +5,8 @@ error_reporting(E_ALL);
 ini_set('memory_limit', '4G');
 require_once __DIR__ . '/../utils.php';
 
-use Grk\Array\MapTrait;
-use Grk\Array\SortedByTrait;
+use Grk\Data\Structure\Array\MapTrait;
+use Grk\Data\Structure\Array\SortedByTrait;
 use Grk\IO\File\Parser;
 use Grk\IO\Logger;
 use Grk\Math\Geometry\Point2D as Point;
