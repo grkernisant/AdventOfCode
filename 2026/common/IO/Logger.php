@@ -12,14 +12,14 @@ class Logger
     {
         if (!static::$should_log) return;
 
-        $debug = str_replace('    ', ' ', print_r($content, true));
-        $filepath = trim(sprintf('%s-%s', $message, static::$logger ?? ''), '- ');
+        $debug = \str_replace('    ', ' ', \print_r($content, true));
+        $filepath = trim(\sprintf('%s-%s', $message, static::$logger ?? ''), '- ');
         if ($append) {
-            file_put_contents($filepath, $debug . PHP_EOL, FILE_APPEND | LOCK_EX);
+            \file_put_contents($filepath, $debug . PHP_EOL, FILE_APPEND | LOCK_EX);
             return;
         }
 
-        file_put_contents($filepath, $debug);
+        \file_put_contents($filepath, $debug);
     }
 
     public static function sudoLog(string $message, mixed $content, bool $append = false)
