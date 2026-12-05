@@ -5,10 +5,10 @@ namespace Grk\IO;
 
 class Logger
 {
-    static public ?string $logger = null;
-    static public bool $should_log = true;
+    public static ?string $logger = null;
+    public static bool $should_log = true;
 
-    static public function log(string $message, mixed $content, bool $append = false)
+    public static function log(string $message, mixed $content, bool $append = false)
     {
         if (!static::$should_log) return;
 
@@ -22,7 +22,7 @@ class Logger
         file_put_contents($filepath, $debug);
     }
 
-    static public function sudoLog(string $message, mixed $content, bool $append = false)
+    public static function sudoLog(string $message, mixed $content, bool $append = false)
     {
         $previous_log_state = static::$should_log;
         static::$should_log = true;
