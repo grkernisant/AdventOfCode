@@ -21,4 +21,13 @@ class Element2D implements Element2DInterface
     {
         return \sprintf("%s(%d,%d)", $prefix, $this->x, $this->y);
     }
+
+    /**
+     * @param array<int, int> $coords
+     * @return static
+     */
+    public static function create(array $coords): static
+    {
+        return new static(x: $coords[0], y: $coords[1]);
+    }
 }
