@@ -10,6 +10,7 @@ require_once __DIR__ . '/common/Data/Structure/Hash/HashTrieStorage.php';
 require_once __DIR__ . '/common/IO/Console/ColoredOutput.php';
 require_once __DIR__ . '/common/IO/File/Parser.php';
 require_once __DIR__ . '/common/IO/Logger.php';
+require_once __DIR__ . '/common/Math/Geometry/Direction.php';
 require_once __DIR__ . '/common/Math/Geometry/Element2D.php';
 require_once __DIR__ . '/common/Math/Geometry/Point2D.php';
 require_once __DIR__ . '/common/Math/Geometry/PointWithVector2D.php';
