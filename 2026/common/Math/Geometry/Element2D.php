@@ -4,7 +4,9 @@ declare(strict_types= 1);
 
 namespace Grk\Math\Geometry;
 
-class Element2D implements Element2DInterface
+use JsonSerializable;
+
+class Element2D implements Element2DInterface, JsonSerializable
 {
     public function __construct(public int $x, public int $y) {}
 
@@ -20,6 +22,11 @@ class Element2D implements Element2DInterface
     public function toKey(string $prefix = ""): string
     {
         return \sprintf("%s(%d,%d)", $prefix, $this->x, $this->y);
+    }
+
+    public function jsonSerialize(): mixed
+    {
+        return (object) ['x' => $this->getX(), 'y' => $this->getY()];
     }
 
     /**
