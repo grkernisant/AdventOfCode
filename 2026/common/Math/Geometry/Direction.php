@@ -37,6 +37,30 @@ enum Direction:string {
         };
     }
 
+    public function isHorizontal(): bool
+    {
+        return match($this) {
+            Direction::EAST, Direction::WEST => true,
+            default => false,
+        };
+    }
+
+    public function isOrthogonal(): bool
+    {
+        return match($this) {
+            Direction::NORTH, Direction::EAST, Direction::SOUTH,Direction::WEST => true,
+            default => false,
+        };
+    }
+
+    public function isVertical(): bool
+    {
+        return match($this) {
+            Direction::NORTH, Direction::SOUTH => true,
+            default => false,
+        };
+    }
+
     public static function getNormalisedVectorFrom(Direction|string $d): Vector2D {
         $d = $d instanceof Direction ? $d : Direction::from($d);
         return match($d) {
