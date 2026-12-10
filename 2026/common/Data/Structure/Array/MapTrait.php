@@ -15,7 +15,7 @@ trait MapTrait {
         if (clamp($c, 0, $this->cols-1) !== $c) return null;
 
         $column = array_map(
-            fn($r) => $this->map[0][$c],
+            fn($r) => $this->map[$r][$c],
             range(0, $this->rows-1)
         );
         return $column;
