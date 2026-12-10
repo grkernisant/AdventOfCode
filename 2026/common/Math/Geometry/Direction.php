@@ -75,7 +75,7 @@ enum Direction:string {
         };
     }
 
-    public static function fromNormaliedVector(Vector2D|array $v): Direction {
+    public static function fromNormalisedVector(Vector2D|array $v): Direction {
         $v_ = $v instanceof Vector2D ? [$v->getX(), $v->getY()] : [...$v];
         $key = implode(',', $v_);
         return match($key) {
