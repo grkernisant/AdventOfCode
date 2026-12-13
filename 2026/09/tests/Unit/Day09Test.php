@@ -16,6 +16,18 @@ use function trimIndent;
 
 class Day09Test extends TestCase
 {
+    private static string $LARGER = <<<LARGER
+        ..........
+        .|.F..|...
+        ..|....-..
+        ...L.F-..J
+        L...#...-.
+        .....-...|
+        ..7#L..|..
+        |.........
+        ..||..-.-.
+        ..........
+    LARGER;
 
     public function getFileInput(string $path): array
     {
@@ -82,18 +94,6 @@ class Day09Test extends TestCase
         $mb = new Mainboard($this->getStringInput($tiny));
         $this->assertEquals('50104', $mb->getPrintablePrice());
 
-        $larger = <<<LARGER
-            ..........
-            .|.F..|...
-            ..|....-..
-            ...L.F-..J
-            L...#...-.
-            .....-...|
-            ..7#L..|..
-            |.........
-            ..||..-.-.
-            ..........
-        LARGER;
         $largerOutput = <<<LARGER_OUTPUT
             F7F-.....7
             |||F..|L..
@@ -107,8 +107,33 @@ class Day09Test extends TestCase
             LJLJL----J
         LARGER_OUTPUT;
         $expectedLargerOutput = $this->getStringInput($largerOutput) |> (fn($arr) => implode("\n", $arr));
-        $mb = new Mainboard($this->getStringInput($larger));
+        $mb = new Mainboard($this->getStringInput(self::$LARGER));
         $this->assertEquals($expectedLargerOutput, (string) $mb);
         $this->assertEquals('1853455', $mb->getPrintablePrice());
+    }
+
+    public function testFindsDamagedTilesRegions(): void
+    {
+        $mb = new Mainboard($this->getFileInput('../../test'));
+        $mb->solve();
+        $regions_count = $mb->getRegionsCount();
+        $this->assertEquals(1, count($regions_count));
+        $this->assertEquals(17, $regions_count[0]);
+    }
+
+    public function testFindSingleCircuit(): void
+    {
+        $mb = new Mainboard($this->getFileInput('../../test'));
+        $mb->solve();
+        $this->assertTrue($mb->validateOneCircuitPath());
+        $this->assertEquals(662985, $mb->getPrintablePrice());
+    }
+
+    public function testFindLargerSingleCircuit(): void
+    {
+        $mb = new Mainboard($this->getStringInput(self::$LARGER));
+        $mb->solve();
+        $this->assertTrue($mb->validateOneCircuitPath());
+        $this->assertEquals(2663193, $mb->getPrintablePrice());
     }
 }
