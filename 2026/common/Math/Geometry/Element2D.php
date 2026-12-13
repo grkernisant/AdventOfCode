@@ -1,6 +1,6 @@
 <?php
 
-declare(strict_types= 1);
+declare(strict_types=1);
 
 namespace Grk\Math\Geometry;
 
@@ -36,5 +36,14 @@ class Element2D implements Element2DInterface, JsonSerializable
     public static function create(array $coords): static
     {
         return new static(x: $coords[0], y: $coords[1]);
+    }
+
+    public static function sortByXY(Element2D $a, Element2D $b): int
+    {
+        if ($a->y === $b->y) {
+            return $a->x <=> $b->x;
+        }
+
+        return $a->y <=> $b->y;
     }
 }

@@ -3,13 +3,18 @@
 declare(strict_types= 1);
 
 # >>> autoclass map
-require_once __DIR__ . '/common/Math/Geometry/Element2DInterface.php';
 require_once __DIR__ . '/common/Data/Structure/Array/SortedByTrait.php';
+require_once __DIR__ . '/common/IO/Event/EventDispatcherInterface.php';
+require_once __DIR__ . '/common/Math/Geometry/Element2DInterface.php';
 require_once __DIR__ . '/common/Data/Structure/Array/MapTrait.php';
 require_once __DIR__ . '/common/Data/Structure/Hash/HashTrieStorage.php';
 require_once __DIR__ . '/common/IO/Console/ColoredOutput.php';
+require_once __DIR__ . '/common/IO/Event/BroadcastableInterface.php';
+require_once __DIR__ . '/common/IO/Event/Event.php';
+require_once __DIR__ . '/common/IO/Event/EventDispatcher.php';
 require_once __DIR__ . '/common/IO/File/Parser.php';
 require_once __DIR__ . '/common/IO/Logger.php';
+require_once __DIR__ . '/common/Math/Geometry/Area.php';
 require_once __DIR__ . '/common/Math/Geometry/Direction.php';
 require_once __DIR__ . '/common/Math/Geometry/Element2D.php';
 require_once __DIR__ . '/common/Math/Geometry/Point2D.php';
