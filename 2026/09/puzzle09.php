@@ -188,33 +188,41 @@ class Mainboard
      * @return bool
      */
     public function canConnect(Point $p, Direction $dir, Trace | string | null $src = null): bool {
-        $_src = $src !== null
-            ? $src instanceof Trace ? $src : Trace::from($src)
-            : Trace::from((string) $this->getMap($p));
+        $spec = match($dir) {
+            Direction::NORTH => [0, -1, 1, 4],
+            Direction::EAST  => [1, 0, 2, 8],
+            Direction::SOUTH => [0, 1, 4, 1],
+            Direction::WEST  => [-1, 0, 8, 2],
+            default => null,
+        };
+        if ($spec === null) return false;
 
-        $n = $this->getMapNeighborsFromCache($p, all: true);
-        // neighbor exists?
-        if (!isset($n[$dir->value])) {
-            return $this->canConnectToOutOfBounds($p, $n, $dir, $_src);
+        $src_val = $src !== null
+            ? ($src instanceof Trace ? $src->value : $src)
+            : $this->map[$p->y][$p->x];
+
+        [$dx, $dy, $my_bit, $opp_bit] = $spec;
+        $nx = $p->x + $dx;
+        $ny = $p->y + $dy;
+        $dst_val = ($nx < 0 || $nx >= $this->cols || $ny < 0 || $ny >= $this->rows)
+            ? null
+            : $this->map[$ny][$nx];
+
+        if ($dst_val === '.') {
+            $result = true;
+        } elseif ($dst_val === null || $dst_val === '#') {
+            $result = $src_val !== '.' && ((Trace::maskFromChar($src_val) & $my_bit) === 0);
+        } else {
+            $dst_has = (Trace::maskFromChar($dst_val) & $opp_bit) !== 0;
+            $result = $src_val === '.'
+                ? $dst_has
+                : ((Trace::maskFromChar($src_val) & $my_bit) !== 0) === $dst_has;
         }
 
-        // connecting to ...
-        $next_trace = Trace::from((string) $this->getMap($n[$dir->value]));
-
-        $cache_key = $this->canConnectCacheKey($p, $dir, $_src, $next_trace);
-        if (isset($this->can_connect_cache[$cache_key])) return $this->can_connect_cache[$cache_key];
-
-        $this->can_connect_cache[$cache_key] = match($next_trace) {
-            Trace::DAMAGED => true, // everything connects to damaged
-            Trace::OBSTRUCTION => $this->canConnectToObstacle($_src, $dir),
-            Trace::HORIZONTAL => $this->canConnectToHorizontal($_src, $dir),
-            Trace::VERTICAL => $this->canConnectToVertical($_src, $dir),
-            Trace::CORNER_TOP_LEFT => $this->canConnectToCornerTopLeft($_src, $dir),
-            Trace::CORNER_TOP_RIGHT => $this->canConnectToCornerTopRight($_src, $dir),
-            Trace::CORNER_BOTTOM_RIGHT => $this->canConnectToCornerBottomRight($_src, $dir),
-            Trace::CORNER_BOTTOM_LEFT => $this->canConnectToCornerBottomLeft($_src, $dir),
-        };
-        return $this->can_connect_cache[$cache_key];
+        if (Logger::$should_log) {
+            Logger::log('can-connect', sprintf("%s %s %s => %s", $p->toKey(), $dir->name, $src_val, $result ? 'TRUE' : 'FALSE'), true);
+        }
+        return $result;
     }
 
     public function canConnectCacheKey(Point $p, Direction $dir, Trace $src, Trace $dst): string
@@ -223,21 +231,40 @@ class Mainboard
     }
 
     public function canConnectOrthogonally(Point $p, Trace | string | null $src = null): bool {
-        Logger::log('can-connect', sprintf("\n%s %s %s", $p->toKey(), __METHOD__, $src->name ?? $src ?? '(null)'), true);
+        $x = $p->x;
+        $y = $p->y;
+        $src_val = $src !== null
+            ? ($src instanceof Trace ? $src->value : $src)
+            : $this->map[$y][$x];
+        $src_mask = Trace::maskFromChar($src_val);
+        $src_is_damaged = ($src_val === '.');
 
-        $_src = $src !== null
-            ? $src instanceof Trace ? $src : Trace::from($src)
-            : Trace::from($this->getMap($p));
+        $result = true;
+        foreach ([[0, -1, 1, 4], [1, 0, 2, 8], [0, 1, 4, 1], [-1, 0, 8, 2]] as [$dx, $dy, $my_bit, $opp_bit]) {
+            $nx = $x + $dx;
+            $ny = $y + $dy;
+            $dst_val = ($nx < 0 || $nx >= $this->cols || $ny < 0 || $ny >= $this->rows)
+                ? null
+                : $this->map[$ny][$nx];
 
-        $directions = [
-            Direction::NORTH,
-            Direction::EAST,
-            Direction::SOUTH,
-            Direction::WEST,
-        ];
+            if ($dst_val === '.') continue;
+            if ($dst_val === null || $dst_val === '#') {
+                if ($src_is_damaged || ($src_mask & $my_bit) !== 0) {
+                    $result = false;
+                    break;
+                }
+            } else {
+                $dst_has = (Trace::maskFromChar($dst_val) & $opp_bit) !== 0;
+                if ($src_is_damaged ? !$dst_has : (($src_mask & $my_bit) !== 0) !== $dst_has) {
+                    $result = false;
+                    break;
+                }
+            }
+        }
 
-        $result = array_all($directions, fn($dir) => $this->canConnect($p, $dir, $_src));
-        Logger::log('can-connect', sprintf("%s %s %s", $p->toKey(), $_src->name, $result ? 'TRUE' : 'FALSE'), true);
+        if (Logger::$should_log) {
+            Logger::log('can-connect', sprintf("%s %s %s", $p->toKey(), $src_val, $result ? 'TRUE' : 'FALSE'), true);
+        }
         return $result;
     }
 
@@ -709,13 +736,33 @@ class Mainboard
     /** @return array<int, Trace> */
     public function getTilePossibilities(Point $p): array
     {
-        $tile = $this->getMap($p);
-        if ($tile === null) throw new LogicException(sprintf("404 - TILE NOT FOUND %s", $p->toKey()));
+        $x = $p->x;
+        $y = $p->y;
+        if ($x < 0 || $x >= $this->cols || $y < 0 || $y >= $this->rows) {
+            throw new LogicException(sprintf("404 - TILE NOT FOUND %s", $p->toKey()));
+        }
 
-        $possibilities = array_filter(
-            [...Trace::assignables()],
-            fn($t) => $this->canConnectOrthogonally($p, $t)
-        );
+        $constrained = 0;
+        $required = 0;
+        foreach ([[0, -1, 1, 4], [1, 0, 2, 8], [0, 1, 4, 1], [-1, 0, 8, 2]] as [$dx, $dy, $my_bit, $opp_bit]) {
+            $nx = $x + $dx;
+            $ny = $y + $dy;
+            $dst_val = ($nx < 0 || $nx >= $this->cols || $ny < 0 || $ny >= $this->rows)
+                ? null
+                : $this->map[$ny][$nx];
+            if ($dst_val === '.') continue;
+            $constrained |= $my_bit;
+            if ($dst_val !== null && $dst_val !== '#' && (Trace::maskFromChar($dst_val) & $opp_bit) !== 0) {
+                $required |= $my_bit;
+            }
+        }
+
+        $possibilities = [];
+        foreach (Trace::assignables() as $t) {
+            if ((Trace::maskFromChar($t->value) & $constrained) === $required) {
+                $possibilities[] = $t;
+            }
+        }
 
         return $possibilities;
     }
@@ -1518,6 +1565,19 @@ enum Trace:string
         ];
 
         return $assignables;
+    }
+
+    public static function maskFromChar(string|int $ch): int
+    {
+        return match((string) $ch) {
+            '|' => 5,   // N | S
+            '-' => 10,  // E | W
+            'F' => 6,   // E | S
+            '7' => 12,  // S | W
+            'J' => 9,   // N | W
+            'L' => 3,   // N | E
+            default => 0,
+        };
     }
 
     public static function prices(): array
