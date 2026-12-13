@@ -1043,7 +1043,6 @@ class Mainboard
                     }
                 }
                 $found = $validator->validateOneCircuitPath();
-                Logger::log('output', sprintf("Attempt #%d %s\n%s\n\n", $attempt++, $found ? 'TRUE' : 'FALSE',(string) $validator), true);
 
                 if ($found) {
                     // stop all region generators and copy solution to main
@@ -1213,14 +1212,6 @@ class Region
                     ? ValidationResult::VISITED_ALL
                     : ($no_loops ? ValidationResult::NO_LOOPS : ValidationResult::HAS_LOOPS);
                 $skip = $visited_all || count($doubles) > 0;
-                /*Logger::log('regions', sprintf(
-                    "checking loops from %s going %s => %d moves with %d doubles (%s)",
-                    $translated_p->toKey(),
-                    $dir->name,
-                    count($access_p_moves),
-                    $visited_all ? 0 : count($doubles),
-                    ($visited_all || $no_loops) ? 'VISITED_ALL OR NO LOOPS' : 'HAS LOOPS'
-                ), true);*/
             }
         }
 
@@ -1343,6 +1334,11 @@ class Region
     public function getSolutionsCount(): int
     {
         return count($this->solutions);
+    }
+
+    public function getSolutions(): array
+    {
+        return $this->solutions;
     }
 
     public function getSolutionsPriceWeight(): string
