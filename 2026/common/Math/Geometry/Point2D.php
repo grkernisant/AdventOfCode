@@ -19,4 +19,13 @@ class Point2D extends Element2D
             $this->getY() + $offset_y
         );
     }
+
+    public static function from(string $to_key): ?Point2D
+    {
+        if (preg_match('/\((\d+),(\d+)\)/', $to_key, $matches)) {
+            return new Point2D((int) $matches[1], (int) $matches[2]);
+        }
+
+        return null;
+    } 
 }

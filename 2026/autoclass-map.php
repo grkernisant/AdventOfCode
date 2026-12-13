@@ -21,7 +21,8 @@ $classes_path = __DIR__ . "/common/";
 // hack :(
 $preload_first = [
     'SortedByTrait.php',
-    'Element2DInterface.php'
+    'Element2DInterface.php',
+    'EventDispatcherInterface.php',
 ];
 $new_content = getUtilsAutoClassMap($content, getClassFilesFrom($classes_path, $preload_first));
 if (file_put_contents($utils_path, $new_content) !== false) {
