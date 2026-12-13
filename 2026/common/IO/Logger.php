@@ -15,8 +15,7 @@ class Logger
         $debug = \str_replace('    ', ' ', \print_r($content, true));
         $filepath = trim(\sprintf('%s-%s', $message, static::$logger ?? ''), '- ');
         if ($append) {
-            \file_put_contents($filepath, $debug . PHP_EOL, FILE_APPEND | LOCK_EX);
-            return;
+            \file_put_contents($filepath, $debug . PHP_EOL, FILE_APPEND | LOCK_EX);            return;
         }
 
         \file_put_contents($filepath, $debug);
@@ -28,5 +27,16 @@ class Logger
         static::$should_log = true;
         static::log($message, $content, $append);
         static::$should_log = $previous_log_state;
+    }
+
+    public static function toggleIf(bool $current_status): bool
+    {
+        $changed = false;
+        if (self::$should_log === $current_status) {
+            self::$should_log = !self::$should_log;
+            $changed = true;
+        }
+
+        return $changed;
     }
 }
