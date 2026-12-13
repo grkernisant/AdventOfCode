@@ -767,6 +767,9 @@ class Mainboard
         return $possibilities;
     }
 
+    /**
+     * @deprecated cartesian brute force cannot go through input
+     * */
     private function iterateThroughRegionalSolutions(int $index, array $traces): Generator
     {
         if ($index === count($this->regions)) {
