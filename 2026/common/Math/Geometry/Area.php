@@ -32,6 +32,14 @@ class Area implements JsonSerializable
         $this->bl = new Point2D($this->tl->x, $this->br->y);
     }
 
+    public function addVector(Element2DInterface|array $e): Area
+    {
+        $tl = $this->tl->addVector($e);
+        $br = $this->br->addVector($e);
+
+        return new Area($tl, $br);
+    }
+
     public function contains(Point2D|int $x, ?int $y = null): bool
     {
         $_x = $x instanceof Point2D ? $x->getX() : $x;
