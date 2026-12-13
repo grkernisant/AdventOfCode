@@ -1072,6 +1072,8 @@ class Region
     private ?Point $entry_point = null;
     private ?Direction $entry_direction = null;
     private array $points_translated = [];
+    private array $point_keys = [];
+    private array $points_translated_set = [];
     private array $visited_checks;
     private array $solutions = [];
     private string $solutions_price_weight = "0";
@@ -1093,6 +1095,12 @@ class Region
         );
         $this->visited_checks = array_map(fn($p) => $p->addVector($this->ref_vector)->toKey(), $this->points);
         $this->points_translated = array_map(fn($p) => $p->addVector($this->ref_vector), $this->points);
+        foreach ($this->points as $i => $pt) {
+            $this->point_keys[$i] = $pt->toKey();
+        }
+        foreach ($this->points_translated as $pt) {
+            $this->points_translated_set[$pt->toKey()] = true;
+        }
 
         $this->smallboard = new MainboardChild($this->initial_input);
         $this->smallboard->setArea($this->area->addVector($this->ref_vector));
@@ -1190,7 +1198,9 @@ class Region
                 ? call_user_func($path_validator, $traces)
                 : true;
             if ($valid_routes) {
-                $this->solutions[md5(serialize($traces))] = (object) ['traces' => $traces, 'price' => null];
+                $sorted_traces = $traces;
+                ksort($sorted_traces);
+                $this->solutions[md5(serialize($sorted_traces))] = (object) ['traces' => $traces, 'price' => null];
                 yield $traces;
             }
 
@@ -1198,25 +1208,45 @@ class Region
             return;
         }
 
-        $current_point = $this->possibilities[$index]->point;
-        $possibilities = $this->possibilities[$index]->possibilities;
-        $current_key = $current_point->toKey();
-        foreach($possibilities as $next_trace) {
-            // traces keep coordinates from mainboard
-            // translation in Region::isSolvable
-            if ($this->isSolvable($current_point, $next_trace, $traces)) {
-                $traces[$current_key] = (object) [
-                    'point' => $current_point,
-                    'trace' => $next_trace
-                ];
-                $translated_p = $current_point->addVector($this->ref_vector);
-                $this->smallboard->setMap($next_trace->value, $translated_p);
-                // check next
-                yield from $this->explorePossibilities($index + 1, $traces, $path_validator);
-                // backtrack: try next possibility for the same index
-                unset($traces[$current_key]);
-                $this->smallboard->setMap(Trace::DAMAGED->value, $translated_p);
+        // MRV: pick the unassigned point with the fewest remaining valid possibilities
+        $best_idx = -1;
+        $best_possibilities = [];
+        $best_count = PHP_INT_MAX;
+        foreach ($this->points as $i => $pt) {
+            $key = $this->point_keys[$i];
+            if (isset($traces[$key])) {
+                continue;
             }
+
+            $possibilities = $this->smallboard->getTilePossibilities($this->points_translated[$i]);
+            $count = count($possibilities);
+            if ($count === 0) {
+                return;
+            }
+            if ($count < $best_count) {
+                $best_count = $count;
+                $best_idx = $i;
+                $best_possibilities = $possibilities;
+                if ($count === 1) {
+                    break;
+                }
+            }
+        }
+
+        $current_point = $this->points[$best_idx];
+        $translated_p = $this->points_translated[$best_idx];
+        $current_key = $this->point_keys[$best_idx];
+        foreach ($best_possibilities as $next_trace) {
+            $traces[$current_key] = (object) [
+                'point' => $current_point,
+                'trace' => $next_trace
+            ];
+            $this->smallboard->setMap($next_trace->value, $translated_p);
+            // check next
+            yield from $this->explorePossibilities($index + 1, $traces, $path_validator);
+            // backtrack: try next possibility for the same point
+            unset($traces[$current_key]);
+            $this->smallboard->setMap(Trace::DAMAGED->value, $translated_p);
         }
     }
 
@@ -1283,16 +1313,21 @@ class Region
         if (!$this->smallboard->canConnectOrthogonally($translated_p, $next_trace)) return false;
 
         $neighbors = $this->smallboard->getMapNeighborsFromCache($translated_p);
-        $damaged = $this->smallboard->getDamagedTiles($neighbors);
-        if (empty($damaged)) return true; // small board filled :D
+        $this->smallboard->setMap($next_trace->value, $translated_p);
+        $solvable = true;
+        foreach ($neighbors as $neighbor) {
+            if (
+                isset($this->points_translated_set[$neighbor->toKey()])
+                && $this->smallboard->getMap($neighbor) === Trace::DAMAGED->value
+                && empty($this->smallboard->getTilePossibilities($neighbor))
+            ) {
+                $solvable = false;
+                break;
+            }
+        }
+        $this->smallboard->setMap(Trace::DAMAGED->value, $translated_p);
 
-        // still possible to fill?
-        $possibilities = array_map(
-            fn($p) => count($this->smallboard->getTilePossibilities($p)),
-            $damaged
-        );
-
-        return array_all($possibilities, fn($poss) => $poss >= 1);
+        return $solvable;
     }
 
     public function setEntryDirection(Direction $dir): void
