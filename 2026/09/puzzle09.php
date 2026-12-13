@@ -690,7 +690,6 @@ class Mainboard
         $tile = $this->getMap($p);
         if ($tile === null) throw new LogicException(sprintf("404 - TILE NOT FOUND %s", $p->toKey()));
 
-        // already sorted by pric
         $possibilities = array_filter(
             [...Trace::assignables()],
             fn($t) => $this->canConnectOrthogonally($p, $t)
@@ -1050,6 +1049,7 @@ class Region
     private string $solutions_price_weight = "0";
     private bool $generate_solutions = true;
     private int $solution_index = 0;
+    private MainboardChild $smallboard;
 
     public function __construct(
         private Point $origin,
@@ -1064,6 +1064,8 @@ class Region
             -1 * $this->origin->getY()
         );
         $this->visited_checks = array_map(fn($p) => $p->addVector($this->ref_vector)->toKey(), $this->points);
+
+        $this->smallboard = new MainboardChild($this->initial_input);
     }
 
     public function __toString(): string
@@ -1150,7 +1152,7 @@ class Region
     public function explorePossibilities(
         int $index,
         array $traces,
-        ?callable $path_validator = null
+        ?callable $path_validator = null,
     ): Generator
     {
         if ($index === count($this->points)) {
@@ -1177,10 +1179,13 @@ class Region
                     'point' => $current_point,
                     'trace' => $next_trace
                 ];
+                $translated_p = $current_point->addVector($this->ref_vector);
+                $this->smallboard->setMap($next_trace->value, $translated_p);
                 // check next
                 yield from $this->explorePossibilities($index + 1, $traces, $path_validator);
                 // backtrack: try next possibility for the same index
                 unset($traces[$current_key]);
+                $this->smallboard->setMap(Trace::DAMAGED->value, $translated_p);
             }
         }
     }
@@ -1239,23 +1244,15 @@ class Region
 
     public function isSolvable(Point $p, Trace $next_trace, array $traces): bool
     {
-        // rebuild
-        $history = [...$this->initial_input];
-        // translate to origin reference
-        foreach($traces as $step) {
-            $translated_p = $step->point->addVector($this->ref_vector);
-            $history[$translated_p->getY()][$translated_p->getX()] = $step->trace->value;
-        }
-        $smallboard = new MainboardChild($history);
         $translated_p = $p->addVector($this->ref_vector);
-        if (!$smallboard->canConnectOrthogonally($translated_p, $next_trace)) return false;
+        if (!$this->smallboard->canConnectOrthogonally($translated_p, $next_trace)) return false;
 
-        $damaged = $smallboard->getDamagedTiles($this->getArea());
+        $damaged = $this->smallboard->getDamagedTiles($this->getArea());
         if (empty($damaged)) return true; // small board filled :D
 
         // still possible to fill?
         $possibilities = array_map(
-            fn($p) => count($smallboard->getTilePossibilities($p)),
+            fn($p) => count($this->smallboard->getTilePossibilities($p)),
             $damaged
         );
 
