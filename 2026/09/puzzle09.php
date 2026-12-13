@@ -1,13 +1,17 @@
 <?php
 
 declare(strict_types=1);
-
 error_reporting(E_ALL);
+ini_set('memory_limit', '4G');
+set_time_limit(20);
+
 require_once __DIR__ . '/../utils.php';
 
 use Grk\Data\Structure\Array\MapTrait;
+use Grk\Math\Geometry\Area;
 use Grk\Math\Geometry\Direction;
 use Grk\Math\Geometry\Point2D as Point;
+use Grk\Math\Geometry\Vector2D as Vector;
 use Grk\IO\File\Parser;
 use Grk\IO\Logger;
 
@@ -32,7 +36,7 @@ class Main
         $path = pathinfo($path, PATHINFO_FILENAME);
         $this->parser = new Parser($path);
         Logger::$logger = (string) ($path . '.log');
-        if (Logger::$should_log) $this->initLogs(['', 'can-connect', 'tiles', 'output']);
+        if (Logger::$should_log) $this->initLogs(['can-connect', 'tiles', 'output', 'regions']);
     }
 
     private function getPath(array $args): string
@@ -63,6 +67,10 @@ class Main
         // Main logic here
         $mb = new Mainboard($this->parser->getInput());
         echo sprintf("Part 1: %d\n", $mb->getPrintablePrice());
+
+        $mb->solve();
+        echo sprintf("Part 2: %d\n", $mb->getPrintablePrice());
+        echo $mb, "\n";
     }
 
     public function loadEnv(): array
@@ -100,6 +108,12 @@ class Mainboard
     private array $map = [];
     private readonly int $rows;
     private readonly int $cols;
+    private array $char_stats = [];
+    private readonly int $potential_tiles_count;
+    private bool $single_circuit_trace = false;
+
+    /** @var array<int, Region> */
+    private array $regions = [];
 
     public function __construct(array $input)
     {
@@ -107,7 +121,13 @@ class Mainboard
         $this->rows = count($this->map);
         $this->cols = count($this->map[0]);
 
-        $this->analyse();
+        $this->stats();
+        $nb_obstructions = $this->char_stats[Trace::OBSTRUCTION->value] ?? 0;
+        $this->potential_tiles_count = ($this->cols * $this->rows) - $nb_obstructions;
+        if (!($this instanceof MainboardChild)) {
+            $this->analyse();
+            Logger::log('output', "{$this}\n\n", true);
+        }
     }
 
     public function __toString(): string
@@ -124,15 +144,13 @@ class Mainboard
     {
         $this->setCorners();
         $this->setPerimeter();
-        Logger::$should_log = false;
+        $was_on = Logger::toggleIf(true);
         $this->setTileByTile();
-        Logger::$should_log = true;
-        Logger::sudoLog('output', (string) $this);
+        if ($was_on) Logger::toggleIf(false);
     }
 
     private function breakRow(int $r, string $delimiter = self::OBSTRUCTION_GROUP): array
     {
-        Logger::log('can-connect', $this->getRowAsString($r), true);
         $result_split = preg_split($delimiter, $this->getRowAsString($r), -1, PREG_SPLIT_OFFSET_CAPTURE);
         if (is_array($result_split) && !empty($result_split)) {
             $result_split = $result_split |> (function($arr) {
@@ -168,7 +186,7 @@ class Mainboard
     public function canConnect(Point $p, Direction $dir, Trace | string | null $src = null): bool {
         $_src = $src !== null
             ? $src instanceof Trace ? $src : Trace::from($src)
-            : Trace::from($this->getMap($p));
+            : Trace::from((string) $this->getMap($p));
 
         $n = $this->getMapNeighbors($p, all: true);
         // neighbor exists?
@@ -190,7 +208,7 @@ class Mainboard
         };
     }
 
-    private function canConnectOrthogonally(Point $p, Trace | string | null $src = null): bool {
+    public function canConnectOrthogonally(Point $p, Trace | string | null $src = null): bool {
         Logger::log('can-connect', sprintf("\n%s %s %s", $p->toKey(), __METHOD__, $src->name ?? $src ?? '(null)'), true);
 
         $_src = $src !== null
@@ -323,9 +341,272 @@ class Mainboard
         return false;
     }
 
+    private function findDamagedTileRegions(): void
+    {
+        $damaged = $this->getDamagedTiles();
+        if (!empty($damaged)) {
+            // sort by XY
+            usort($damaged, [Point::class, 'sortByXY']);
+            // first pass
+            $regions = array_reduce(
+                $damaged,
+                function($carry, $item) {
+                    if (!empty($carry)) {
+                        $found = false;
+                        $i = 0;
+                        $l = count($carry);
+                        while ($i < $l && !$found) {
+                            // find a shared neighbor
+                            $region = $carry[$i];
+                            $self = $this;
+                            $found = array_find($region, function($p) use($self, $item) {
+                                $neighbors = $self->getMapNeighbors($p);
+                                return array_find($neighbors, fn($n) => $n->toKey() === $item->toKey());
+                            });
+                            if ($found) {
+                                // inside known region
+                                $carry[$i][] = $item;
+                                break;
+                            }
+                            $i++;
+                        }
+
+                        // new region
+                        if (!$found) $carry[] = [$item];
+                    }
+
+                    if (empty($carry)) {
+                        // new region
+                        $carry[] = [$item];
+                    }
+
+                    return $carry;
+                },
+                []
+            );
+
+            // can regions be merged?
+            if (count($regions) > 1) {
+                $i = 0;
+                $j = count($regions) - 1;
+                while ($i < $j) {
+                    $self = $this;
+                    $merge = array_find(
+                        $regions[$j],
+                        function($point) use($self, $regions, $i) {
+                            $neighbors = $self->getMapNeighbors($point);
+                            return array_any(
+                                $neighbors,
+                                fn($neighbor) => array_find($regions[$i], fn($region_p) => $region_p->toKey() === $neighbor->toKey())
+                            );
+                        }
+                    );
+                    if ($merge) {
+                        array_splice($regions[$i], count($regions[$i]), 0, $regions[$j]);
+                        unset($regions[$j]);
+                        $regions = array_values($regions);
+                        $i = 0;
+                        $j = count($regions) - 1;
+                    } else {
+                        $j--;
+                    }
+
+                    if ($j == $i && $j+1 < count($regions)-1) {
+                        $i++;
+                        $j = count($regions) - 1;
+                    }
+                }
+            }
+            Logger::log('regions', sprintf("There are %d regions", count($regions)), true);
+            $accesses = [];
+            $bounds = [];
+            $possibilities = [];
+
+            foreach($regions as $n => $points) {
+                if (count($points) === 1) {
+                    throw new LogicException(sprintf("There should not be a region with a single damaged tile %s", reset($points)->toKey()));
+                }
+
+                $bounds[$n] = (object) ['min_x' => null, 'min_y' => null, 'max_x' => null, 'max_y' => null];
+                $possibilities[$n] = [];
+                foreach($points as $p) {
+                    $possibilities[$n][] = (object) [
+                        'point' => $p,
+                        'possibilities' => $this->getTilePossibilities($p)
+                    ];
+
+                    if ($bounds[$n]->min_x === null) {
+                        $bounds[$n]->min_x = $p->x;
+                        $bounds[$n]->min_y = $p->y;
+                        $bounds[$n]->max_x = $p->x;
+                        $bounds[$n]->max_y = $p->y;
+                        continue;
+                    }
+
+                    $bounds[$n]->min_x = min($bounds[$n]->min_x, $p->x);
+                    $bounds[$n]->min_y = min($bounds[$n]->min_y, $p->y);
+                    $bounds[$n]->max_x = max($bounds[$n]->max_x, $p->x);
+                    $bounds[$n]->max_y = max($bounds[$n]->max_y, $p->y);
+                }
+                usort($possibilities[$n], function($a, $b) {
+                    $count_a = count($a->possibilities);
+                    $count_b = count($b->possibilities);
+                    if ($count_a !== $count_b) { return $count_a <=> $count_b; }
+
+                    return Point::sortByXY($a->point, $b->point);
+                });
+
+                $perimeter = array_filter(
+                    $points,
+                    fn($p) => in_array($p->x, [$bounds[$n]->min_x, $bounds[$n]->max_x]) || in_array($p->y, [$bounds[$n]->min_y, $bounds[$n]->max_y])
+                );
+                $accesses[$n] = array_reduce(
+                    $perimeter,
+                    function($carry, $item) use($bounds, $n) {
+                        $neighbors = $this->getMapNeighbors($item);
+                        if ($item->x === $bounds[$n]->min_x && isset($neighbors['w'])) {
+                            $external = Trace::from($this->getMap($neighbors['w']));
+                            if (in_array($external, Trace::connectsToEast())) {
+                                $carry[Direction::WEST->value][] = $item;
+                            }
+                        }
+
+                        if ($item->x === $bounds[$n]->max_x && isset($neighbors['e'])) {
+                            $external = Trace::from($this->getMap($neighbors['e']));
+                            if (in_array($external, Trace::connectsToWest())) {
+                                $carry[Direction::EAST->value][] = $item;
+                            }
+                        }
+
+                        if ($item->y === $bounds[$n]->min_y && isset($neighbors['n'])) {
+                            $external = Trace::from((string) $this->getMap($neighbors['n']));
+                            if (in_array($external, Trace::connectsToSouth())) {
+                                $carry[Direction::NORTH->value][] = $item;
+                            }
+                        }
+
+                        if ($item->y === $bounds[$n]->max_y && isset($neighbors['s']) && isset($neighbors['s'])) {
+                            $external = Trace::from($this->getMap($neighbors['s']));
+                            if (in_array($external, Trace::connectsToNorth())) {
+                                $carry[Direction::SOUTH->value][] = $item;
+                            }
+                        }
+
+                        return $carry;
+                    },
+                    [
+                        Direction::NORTH->value => [],
+                        Direction::EAST->value => [],
+                        Direction::SOUTH->value => [],
+                        Direction::WEST->value => [],
+                    ]
+                );
+            }
+
+            foreach($regions as $n => $points) {
+                $input = [];
+                $range_y = range(
+                    clamp($bounds[$n]->min_y-1, 0, $bounds[$n]->min_y),
+                    clamp($bounds[$n]->max_y+1, $bounds[$n]->max_y, $this->rows - 1)
+                );
+                $range_x = range(
+                    clamp($bounds[$n]->min_x-1, 0, $bounds[$n]->min_x),
+                    clamp($bounds[$n]->max_x+1, $bounds[$n]->max_x, $this->cols - 1)
+                );
+                $origin = new Point(x: reset($range_x), y: reset($range_y));
+                $bound_min = new Point($bounds[$n]->min_x, $bounds[$n]->min_y);
+                $bound_max = new Point($bounds[$n]->max_x, $bounds[$n]->max_y);
+                $area = new Area(tl: $bound_min, br: $bound_max);
+                $nb_char = count($range_x);
+                foreach($range_y as $r) {
+                    $row = $this->getRowAsString($r);
+                    $input[] = substr($row, $origin->x, $nb_char);
+                }
+
+                $this->regions[] = new Region(
+                    origin: $origin,
+                    area: $area,
+                    points: $points,
+                    possibilities: $possibilities[$n],
+                    access_points: $accesses[$n],
+                    initial_input: $input
+                );
+            }
+        }
+    }
+
+    private function getSingleCiruitPathMoves(ExplorationMode $exploration_mode): array
+    {
+        $start_pos = $this->getExplorerStartingPoint();
+        $trace_explorer = new TraceExplorer(
+            parent: $this,
+            position: $start_pos->point,
+            direction: $start_pos->dir,
+            exploration_mode: $exploration_mode
+        );
+        $moves = $trace_explorer->move();
+
+        return $moves;
+    }
+
+    public function getExplorerStartingPoint(): mixed
+    {
+        $valid_start = [...Trace::assignables()]
+            |> (fn($arr) => array_map(fn($a) => str_replace('|', '\|', $a->value), $arr))
+            |> (fn($arr) => implode('|', $arr))
+            |> (fn($str) => sprintf('/(%s)/', $str));
+
+        $range = range(0, $this->rows - 1);
+        foreach($range as $p) {
+            $perimeter = [
+                $this->getRowAsString($p),
+                $this->getColumnAsString($this->cols - 1 - $p),
+                $this->getRowAsString($this->rows - 1 - $p),
+                $this->getColumnAsString($p),
+            ];
+
+            $i = 0;
+            while(($text = array_shift($perimeter)) !== null) {
+                if (preg_match($valid_start, $text, $matches, PREG_OFFSET_CAPTURE)) {
+                    $trace = Trace::from($matches[1][0]);
+                    $dir = null;
+                    if (in_array($trace, Trace::connectsToEast())) $dir = Direction::EAST;
+                    elseif(in_array($trace, Trace::connectsToSouth())) $dir = Direction::SOUTH;
+                    elseif(in_array($trace, Trace::connectsToWest())) $dir = Direction::WEST;
+                    elseif(in_array($trace, Trace::connectsToNorth())) $dir = Direction::NORTH;
+
+                    if ($dir === null) {
+                        throw new LogicException("Trace {$trace->value} should connect towards a direction");
+                    }
+
+                    if ($i === 0) {
+                        // from top edge row
+                        return (object) ['point' => new Point($matches[1][1], $p), 'dir' => $dir];
+                    } elseif ($i === 1) {
+                        // from last column
+                        return (object) ['point' => new Point($this->cols - 1 - $p, $matches[1][1]), 'dir' => $dir];
+                    } elseif ($i === 2) {
+                        // from bottom row
+                        return (object) ['point' => new Point($matches[1][1], $this->rows - 1 - $p), 'dir' => $dir];
+                    } else {
+                        // from left edge column
+                        return (object) ['point' => new Point($p, $matches[1][1]), 'dir' => $dir];
+                    }
+                }
+
+                $i++;
+            }
+        }
+    }
+
     public function getCols(): int
     {
         return $this->cols;
+    }
+
+    public function getRegionsCount(): array
+    {
+        return array_map(fn($r) => count($r->getPoints()), $this->regions);
     }
 
     public function getDamagedTiles(): array
@@ -345,6 +626,11 @@ class Mainboard
         return $damaged;
     }
 
+    public function getPotentialTilesCount(): int
+    {
+        return $this->potential_tiles_count;
+    }
+
     public function getPrintablePrice(): int
     {
         $item_prices = Trace::prices();
@@ -359,7 +645,7 @@ class Mainboard
 
                 return $carry;
             },
-            '0'
+            0
         );
     }
 
@@ -388,18 +674,43 @@ class Mainboard
         return $this->rows;
     }
 
+    public function getSingleCircuitTrace(): bool
+    {
+        return $this->single_circuit_trace;
+    }
+
     /** @return array<int, Trace> */
     public function getTilePossibilities(Point $p): array
     {
         $tile = $this->getMap($p);
         if ($tile === null) throw new LogicException(sprintf("404 - TILE NOT FOUND %s", $p->toKey()));
 
+        // already sorted by pric
         $possibilities = array_filter(
             [...Trace::assignables()],
             fn($t) => $this->canConnectOrthogonally($p, $t)
         );
 
         return $possibilities;
+    }
+
+    private function iterateThroughRegionalSolutions(int $index, array $traces): Generator
+    {
+        if ($index === count($this->regions)) {
+            yield $traces;
+            return;
+        }
+
+        // start with most expansive first
+        $current_region = $this->regions[count($this->regions) - 1 - $index];
+        $solution_range = range(0, $current_region->getSolutionsCount() - 1);
+        $solution_gen = $current_region->getSolution();
+        foreach($solution_range as $r) {
+            $traces[$index] = $solution_gen->current();
+            $solution_gen->next();
+            yield from $this->iterateThroughRegionalSolutions($index + 1, $traces);
+            unset($traces[$index]);
+        }
     }
 
     private function setCorners(): void
@@ -413,7 +724,6 @@ class Mainboard
 
         foreach($points as $trace => $p) {
             if ($this->getMap($p) === Trace::DAMAGED->value) {
-                Logger::log('', sprintf("Found %s at %s", $this->getMap($p), $p), true);
                 $this->map[$p->y][$p->x] = $trace;
             }
         }
@@ -589,11 +899,16 @@ class Mainboard
         }
     }
 
+    private function setSingleCircuitTrace(bool $valid): void
+    {
+        $this->single_circuit_trace = $valid;
+    }
+
     private function setTileByTile(): void
     {
         $tiles = $this->getDamagedTiles();
         $pre_run_version = count($tiles);
-        Logger::log('tiles', sprintf("There are %d damaged tiles", $pre_run_version), true);
+        Logger::log('tiles', sprintf("There are %d damaged tiles before", $pre_run_version), true);
         while (($tile_coords = array_shift($tiles)) !== null) {
             $possibilities = $this->getTilePossibilities($tile_coords);
             if (count($possibilities) === 1) {
@@ -603,10 +918,477 @@ class Mainboard
         }
         $tiles = $this->getDamagedTiles();
         $post_run_version = count($tiles);
-        Logger::log('tiles', sprintf("There are %d damaged tiles", $post_run_version), true);
+        Logger::log('tiles', sprintf("There are %d damaged tiles after", $post_run_version), true);
         if ($post_run_version < $pre_run_version) {
             $this->setTileByTile();
         }
+    }
+
+    public function solve(): void
+    {
+        if (!($this instanceof MainboardChild)) {
+            $this->findDamagedTileRegions();
+
+            $this->solveDamagedTileRegions();
+
+            $snapshot = [];
+            foreach(range(0, $this->rows-1) as $r) $snapshot[] = sprintf("%s", $this->getRowAsString($r));
+
+            $found = false;
+            $gen = $this->solveWithRegionSolutions();
+            $attempt = 1;
+            while(!$found && ($gen->valid())) {
+                $possible_traces = $gen->current();
+                $gen->next();
+
+                // apply regional solution by incremental trace price
+                $validator = new MainboardChild($snapshot);
+                while(($region_traces = array_shift($possible_traces)) !== null) {
+                    foreach($region_traces as $reg_trace) {
+                        //print_r($reg_trace);
+                        $validator->setMap($reg_trace->trace->value, $reg_trace->point);
+                    }
+                }
+                $found = $validator->validateOneCircuitPath();
+                Logger::log('output', sprintf("Attempt #%d %s\n%s\n\n", $attempt++, $found ? 'TRUE' : 'FALSE',(string) $validator), true);
+
+                if ($found) {
+                    // stop all region generators and copy solution to main
+                    foreach($this->regions as $region) {
+                        $region->stopGeneratingSolutions();
+                    }
+
+                    $range_y = range(0, $this->rows - 1);
+                    $range_x = range(0, $this->cols - 1);
+                    foreach($range_y as $y) {
+                        foreach($range_x as $x) {
+                            $p = new Point($x, $y);
+                            $this->setMap($validator->getMap($p), $p);
+                        }
+                    }
+
+                    $this->setSingleCircuitTrace(true);
+                }
+            }
+        }
+    }
+
+    private function solveDamagedTileRegions(): void
+    {
+        // sort regions by solutions price
+        $maxlength = 0;
+        foreach($this->regions as $region) {
+            $nb_found = 0;
+            foreach($region->findPath([$region, 'checkNoLocalLoops']) as $possible_paths) $nb_found++;
+            $pw = $region->sortSolutionsByPrice();
+            $maxlength = max($maxlength, strlen($pw));
+        }
+        $padding = str_repeat("0", $maxlength);
+        usort($this->regions, function($a, $b) use ($maxlength, $padding) {
+            $a_ = substr("$padding{$a->getSolutionsPriceWeight()}", -1 * $maxlength);
+            $b_ = substr("$padding{$b->getSolutionsPriceWeight()}", -1 * $maxlength);
+            return strcmp($a_, $b_);
+        });
+
+        // itarate through solutions...
+        foreach($this->regions as $region) {
+            Logger::log('regions', (string) $region, true);
+        }
+    }
+
+    private function solveWithRegionSolutions(): Generator
+    {
+        yield from $this->iterateThroughRegionalSolutions(0, []);
+    }
+
+    private function stats(): void
+    {
+        $range = range(0, $this->rows - 1);
+        $chars = [];
+        foreach($range as $r) {
+            $row = $this->getRowAsString($r)
+                |> (fn($str) => str_split($str));
+            array_splice($chars, count($chars), 0, $row);
+        }
+
+        $this->char_stats = array_count_values($chars);
+    }
+
+    public function validateOneCircuitPath(): bool
+    {
+        if ($this->getSingleCircuitTrace() === true) return true;
+
+        $moves = $this->getSingleCiruitPathMoves(ExplorationMode::VALIDATION);
+        $this->stats();
+        return !isset($this->char_stats[Trace::DAMAGED->value]) && count($moves) === $this->getPotentialTilesCount();
+    }
+}
+
+class Region
+{
+    private Vector $ref_vector;
+    private ?Point $entry_point = null;
+    private ?Direction $entry_direction = null;
+    private array $visited_checks;
+    private array $solutions = [];
+    private string $solutions_price_weight = "0";
+    private bool $generate_solutions = true;
+    private int $solution_index = 0;
+
+    public function __construct(
+        private Point $origin,
+        private Area $area,
+        private array $points,
+        private array $possibilities,
+        private array $access_points,
+        private array $initial_input
+    ) {
+        $this->ref_vector = new Vector(
+            -1 * $this->origin->getX(),
+            -1 * $this->origin->getY()
+        );
+        $this->visited_checks = array_map(fn($p) => $p->addVector($this->ref_vector)->toKey(), $this->points);
+    }
+
+    public function __toString(): string
+    {
+        $points_out = [];
+        foreach($this->points as $p) $points_out[] = $p->toKey();
+        return sprintf(
+            "Region(name: %s, origin: %s, points: %d, solutions: %d, price_weight: %d)",
+            $this->getName(),
+            $this->origin->toKey(),
+            count($this->points),
+            count($this->solutions),
+            $this->getSolutionsPriceWeight(),
+        );
+    }
+
+    public function checkNoLocalLoops(array $traces): bool
+    {
+        $history = [...$this->initial_input];
+        // translate to origin reference
+        foreach($traces as $step) {
+            $translated_p = $step->point->addVector($this->ref_vector);
+            $history[$translated_p->getY()][$translated_p->getX()] = $step->trace->value;
+        }
+        $smallboard = new MainboardChild($history);
+
+        foreach($this->access_points as $dir => $dir_aps) {
+            foreach($dir_aps as $ap) {
+                $checks[$ap->toKey()] = ValidationResult::UNVERIFIED;
+            }
+        }
+
+        $skip = false;
+        $visited_all = false;
+        foreach($checks as $key => $bool) {
+            $ap = Point::from($key);
+            $translated_p = $ap->addVector($this->ref_vector);
+            $start_trace_directions = Trace::from($smallboard->getMap($translated_p))->connectsTo();
+            if ($skip) continue;
+            $access_p_moves = [];
+            foreach($start_trace_directions as $dir) {
+                if ($skip) continue;
+                $te = new TraceExplorer(
+                    parent: $smallboard,
+                    position: $translated_p,
+                    direction: $dir,
+                    exploration_mode: ExplorationMode::VALIDATION,
+                );
+                $moves = $te->move();
+                $true_arr = array_fill(0, count($moves), true);
+                $access_p_moves = array_combine(array_keys($moves), $true_arr);
+                $diff = array_diff($this->visited_checks, array_keys($access_p_moves));
+                $doubles = array_filter($moves, fn($m) => $m>1);
+                $visited_all = count($diff) === 0;
+                $no_loops =  count($doubles) === 0;
+                $checks[$key] = $visited_all
+                    ? ValidationResult::VISITED_ALL
+                    : ($no_loops ? ValidationResult::NO_LOOPS : ValidationResult::HAS_LOOPS);
+                $skip = $visited_all || count($doubles) > 0;
+                /*Logger::log('regions', sprintf(
+                    "checking loops from %s going %s => %d moves with %d doubles (%s)",
+                    $translated_p->toKey(),
+                    $dir->name,
+                    count($access_p_moves),
+                    $visited_all ? 0 : count($doubles),
+                    ($visited_all || $no_loops) ? 'VISITED_ALL OR NO LOOPS' : 'HAS LOOPS'
+                ), true);*/
+            }
+        }
+
+        if (array_any($checks, fn($reason) => $reason === ValidationResult::VISITED_ALL)) return true;
+
+        return !array_any($checks, fn($reason) => $reason === ValidationResult::HAS_LOOPS || $reason === ValidationResult::UNVERIFIED);
+    }
+
+    public function findPath(?callable $path_validator = null): Generator
+    {
+        // lets generate routes to exit as soon as possible
+        // 3 possibilities for 16 tiles => over 43M routes :(
+        // per region
+        yield from $this->explorePossibilities(0, [], $path_validator);
+    }
+
+    public function explorePossibilities(
+        int $index,
+        array $traces,
+        ?callable $path_validator = null
+    ): Generator
+    {
+        if ($index === count($this->points)) {
+            $valid_routes = $path_validator !== null
+                ? call_user_func($path_validator, $traces)
+                : true;
+            if ($valid_routes) {
+                $this->solutions[md5(serialize($traces))] = (object) ['traces' => $traces, 'price' => null];
+                yield $traces;
+            }
+
+            // bad route -> thank you, next
+            return;
+        }
+
+        $current_point = $this->possibilities[$index]->point;
+        $possibilities = $this->possibilities[$index]->possibilities;
+        $current_key = $current_point->toKey();
+        foreach($possibilities as $next_trace) {
+            // traces keep coordinates from mainboard
+            // translation in Region::isSolvable
+            if ($this->isSolvable($current_point, $next_trace, $traces)) {
+                $traces[$current_key] = (object) [
+                    'point' => $current_point,
+                    'trace' => $next_trace
+                ];
+                // check next
+                yield from $this->explorePossibilities($index + 1, $traces, $path_validator);
+                // backtrack: try next possibility for the same index
+                unset($traces[$current_key]);
+            }
+        }
+    }
+
+    public function getInitialInput(): array
+    {
+        return $this->initial_input;
+    }
+
+    public function getName(): string
+    {
+        return $this->area->toKey("Area");
+    }
+
+    public function getPoints(): array
+    {
+        return $this->points;
+    }
+
+    public function getSolution(): Generator
+    {
+        $total_solutions = count($this->solutions);
+        $indexes = array_keys($this->solutions);
+
+        while($this->generate_solutions) {
+            yield $this->solutions[$indexes[$this->solution_index]]->traces;
+
+            $this->solution_index++;
+            if ($this->solution_index === $total_solutions) $this->solution_index = 0;
+        }
+
+        return;
+    }
+
+    public function getSolutionsCount(): int
+    {
+        return count($this->solutions);
+    }
+
+    public function getSolutionsPriceWeight(): string
+    {
+        return $this->solutions_price_weight;
+    }
+
+    public function hasAccessPoint(Point $p): bool
+    {
+        return array_any($this->access_points, function($perimeter_ap) use ($p) {
+            return array_find($perimeter_ap, fn($ap) => $ap->toKey() === $p->toKey());
+        });
+    }
+
+    public function isSolvable(Point $p, Trace $next_trace, array $traces): bool
+    {
+        // rebuild
+        $history = [...$this->initial_input];
+        // translate to origin reference
+        foreach($traces as $step) {
+            $translated_p = $step->point->addVector($this->ref_vector);
+            $history[$translated_p->getY()][$translated_p->getX()] = $step->trace->value;
+        }
+        $smallboard = new MainboardChild($history);
+        $translated_p = $p->addVector($this->ref_vector);
+        if (!$smallboard->canConnectOrthogonally($translated_p, $next_trace)) return false;
+
+        $damaged = $smallboard->getDamagedTiles();
+        if (empty($damaged)) return true; // small board filled :D
+
+        // still possible to fill?
+        $possibilities = array_map(
+            fn($p) => count($smallboard->getTilePossibilities($p)),
+            $damaged
+        );
+
+        return array_all($possibilities, fn($poss) => $poss >= 1);
+    }
+
+    public function setEntryDirection(Direction $dir): void
+    {
+        $this->entry_direction = $dir;
+    }
+
+    public function setEntyPoint(Point $ep): void
+    {
+        $this->entry_point = $ep;
+    }
+
+    public function sortSolutionsByPrice(): string
+    {
+        foreach($this->solutions as $md5 => $solution) {
+            $history = [...$this->initial_input];
+            foreach($solution->traces as $sol_trace) {
+                $p = $sol_trace->point->addVector($this->ref_vector);
+                $history[$p->y][$p->x] = $sol_trace->trace->value;
+            }
+            $smallboard = new MainboardChild($history);
+            $this->solutions[$md5]->price = $smallboard->getPrintablePrice();
+        }
+
+        uasort($this->solutions, fn($a, $b) => $a->price <=> $b->price);
+
+        $max_trace_price = max(Trace::prices());
+        $factor = 1 + $this->area->getHeight() + 1000 * $this->area->getWidth();
+        $max_area_price = (string) ($factor * $max_trace_price);
+        $i = 0;
+        foreach($this->solutions as $md5 => $solution) {
+            $weight_factor = $i > 0 ? bcpow($max_area_price, (string) $i) : "0";
+            $step_price = bcadd($weight_factor, (string) $solution->price);
+            $this->solutions_price_weight = bcadd($this->solutions_price_weight, $step_price);
+        }
+
+        return $this->solutions_price_weight;
+    }
+
+    public function stopGeneratingSolutions(): void
+    {
+        $this->generate_solutions = false;
+    }
+}
+
+class MainboardChild extends Mainboard {}
+
+class TraceExplorer // implements BroadcastableInterface
+{
+    private array $crossroads = [];
+    private array $visited = [];
+
+    public function __construct(
+        private Mainboard $parent,
+        private Point $position,
+        private Direction $direction,
+        private ExplorationMode $exploration_mode,
+    ) {}
+
+    private function getDirection(): Direction
+    {
+        return $this->direction;
+    }
+
+    private function getParent(): Mainboard
+    {
+        return $this->parent;
+    }
+
+    private function getPosition(): Point
+    {
+        return $this->position;
+    }
+
+    public function move(): array
+    {
+        $this->visited[$this->getPosition()->toKey()] = 1;
+
+        if ($this->getParent()->canConnect($this->getPosition(), $this->getDirection())) {
+            $next_p = $this->getPosition()->addVector(Direction::getNormalisedVectorFrom($this->getDirection()));
+            $next_tile = $this->getParent()->getMap($next_p);
+            if ($next_tile === null) return $this->visited;
+
+            $next_trace = Trace::from((string) $next_tile);
+            // check for loops
+            if (isset($this->visited[$next_p->toKey()])) {
+                $this->visited[$next_p->toKey()]++;
+            }
+
+            // stops at damaged trace or visited
+            if (!isset($this->visited[$next_p->toKey()]) && in_array($next_trace, Trace::assignables())) {
+                $this->setPosition($next_p);
+                $this->setDirectionFromTrace($next_trace);
+                $this->move();
+            }
+        }
+
+        return $this->visited;
+    }
+
+    private function setDirectionFromTrace(Trace $trace): void {
+        match($trace) {
+            Trace::HORIZONTAL, Trace::VERTICAL => $do_nothing = true, //  no changes
+            Trace::CORNER_TOP_LEFT => $this->setDirectionFromCornerTopLeft(),
+            Trace::CORNER_TOP_RIGHT => $this->setDirectionFromCornerTopRight(),
+            Trace::CORNER_BOTTOM_RIGHT => $this->setDirectionFromCornerBottomRight(),
+            Trace::CORNER_BOTTOM_LEFT => $this->setDirectionFromCornerBottomLeft(),
+            default => throw new LogicException("Trace {$trace->value} is not an assignable path to explore")
+        };
+    }
+
+    private function setDirectionFromCornerTopLeft(): void
+    {
+        $this->direction = match($this->direction) {
+            Direction::WEST => Direction::SOUTH,
+            Direction::NORTH => Direction::EAST,
+            default => throw new LogicException("Trace F cannot accept incoming {$this->direction->name}")
+        };
+    }
+
+    private function setDirectionFromCornerTopRight(): void
+    {
+        $this->direction = match($this->direction) {
+            Direction::EAST => Direction::SOUTH,
+            Direction::NORTH => Direction::WEST,
+            default => throw new LogicException("Trace 7 cannot accept incoming {$this->direction->name}")
+        };
+    }
+
+    private function setDirectionFromCornerBottomRight(): void
+    {
+        $this->direction = match($this->direction) {
+            Direction::EAST => Direction::NORTH,
+            Direction::SOUTH => Direction::WEST,
+            default => throw new LogicException("Trace J cannot accept incoming {$this->direction->name}")
+        };
+    }
+
+    private function setDirectionFromCornerBottomLeft(): void
+    {
+        $this->direction = match($this->direction) {
+            Direction::WEST => Direction::NORTH,
+            Direction::SOUTH => Direction::EAST,
+            default => throw new LogicException("Trace L cannot accept incoming {$this->direction->name}")
+        };
+    }
+
+    private function setPosition(Point $p): void
+    {
+        $this->position = $p;
     }
 }
 
@@ -621,21 +1403,36 @@ enum Trace:string
     case CORNER_BOTTOM_RIGHT='J';
     case CORNER_BOTTOM_LEFT='L';
 
+    public function connectsTo(): array
+    {
+        return match($this) {
+            self::HORIZONTAL => [Direction::WEST, Direction::EAST],
+            self::VERTICAL => [Direction::SOUTH, Direction::NORTH],
+            self::CORNER_TOP_LEFT => [Direction::EAST, Direction::SOUTH],
+            self::CORNER_TOP_RIGHT => [Direction::WEST, Direction::SOUTH],
+            self::CORNER_BOTTOM_RIGHT => [Direction::NORTH, Direction::WEST],
+            self::CORNER_BOTTOM_LEFT => [Direction::NORTH, Direction::EAST],
+            default => []
+        };
+    }
+
     /** @return array<int, Trace> */
-    public static function assignables(): array {
+    public static function assignables(): array
+    {
         static $assignables = [
-            self::HORIZONTAL,
             self::VERTICAL,
+            self::HORIZONTAL,
             self::CORNER_TOP_LEFT,
             self::CORNER_TOP_RIGHT,
-            self::CORNER_BOTTOM_RIGHT,
             self::CORNER_BOTTOM_LEFT,
+            self::CORNER_BOTTOM_RIGHT,
         ];
 
         return $assignables;
     }
 
-    public static function prices(): array {
+    public static function prices(): array
+    {
         static $prices = [
             self::VERTICAL->value => 2,
             self::HORIZONTAL->value => 3,
@@ -679,6 +1476,18 @@ enum Trace:string
     public static function hasEdgeOnWest(): array {
         return [self::OBSTRUCTION, self::VERTICAL, self::CORNER_TOP_LEFT, self::CORNER_BOTTOM_LEFT];
     }
+}
+
+enum ExplorationMode {
+    case EXPLORATION;
+    case VALIDATION;
+}
+
+enum ValidationResult {
+    case VISITED_ALL;
+    case NO_LOOPS;
+    case HAS_LOOPS;
+    case UNVERIFIED;
 }
 
 try {
