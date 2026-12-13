@@ -32,6 +32,17 @@ class Area implements JsonSerializable
         $this->bl = new Point2D($this->tl->x, $this->br->y);
     }
 
+    public function contains(Point2D|int $x, ?int $y = null): bool
+    {
+        $_x = $x instanceof Point2D ? $x->getX() : $x;
+        $_y = $x instanceof Point2D ? $x->getY() : $y;
+
+        if (clamp($_x, $this->tl->x, $this->br->x) !== $_x) return false;
+        if (clamp($_y, $this->tl->y, $this->br->y) !== $_y) return false;
+
+        return true;
+    }
+
     public function getBottomLeft(): int { return $this->bl; }
     public function getBottomRight(): int { return $this->br; }
     public function getTopLeft(): int { return $this->tl; }

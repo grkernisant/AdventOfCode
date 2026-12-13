@@ -577,14 +577,14 @@ class Mainboard
         return $this->char_stats;
     }
 
-    public function getDamagedTiles(): array
+    public function getDamagedTiles(?Area $area = null): array
     {
         $rows = range(0, $this->rows - 1);
         $cols = range(0, $this->cols - 1);
         $damaged = [];
         foreach($rows as $y) {
             foreach($cols as $x) {
-                if ($this->map[$y][$x] === Trace::DAMAGED->value) {
+                if ($this->map[$y][$x] === Trace::DAMAGED->value && ($area?->contains($x, $y) ?? true)) {
                     $p = new Point($x, $y);
                     $damaged[$p->toKey()] = $p;
                 }
@@ -1166,6 +1166,11 @@ class Region
         return $this->area->toKey("Area");
     }
 
+    public function getArea(): Area
+    {
+        return $this->area;
+    }
+
     public function getPoints(): array
     {
         return $this->points;
@@ -1216,7 +1221,7 @@ class Region
         $translated_p = $p->addVector($this->ref_vector);
         if (!$smallboard->canConnectOrthogonally($translated_p, $next_trace)) return false;
 
-        $damaged = $smallboard->getDamagedTiles();
+        $damaged = $smallboard->getDamagedTiles($this->getArea());
         if (empty($damaged)) return true; // small board filled :D
 
         // still possible to fill?
