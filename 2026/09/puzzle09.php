@@ -121,10 +121,10 @@ class Mainboard
         $this->rows = count($this->map);
         $this->cols = count($this->map[0]);
 
-        $this->stats();
-        $nb_obstructions = $this->char_stats[Trace::OBSTRUCTION->value] ?? 0;
-        $this->potential_tiles_count = ($this->cols * $this->rows) - $nb_obstructions;
         if (!($this instanceof MainboardChild)) {
+            $this->stats();
+            $nb_obstructions = $this->char_stats[Trace::OBSTRUCTION->value] ?? 0;
+            $this->potential_tiles_count = ($this->cols * $this->rows) - $nb_obstructions;
             $this->analyse();
             Logger::log('output', "{$this}\n\n", true);
         }
@@ -572,6 +572,11 @@ class Mainboard
         return array_map(fn($r) => count($r->getPoints()), $this->regions);
     }
 
+    public function getStats(): array
+    {
+        return $this->char_stats;
+    }
+
     public function getDamagedTiles(): array
     {
         $rows = range(0, $this->rows - 1);
@@ -640,6 +645,14 @@ class Mainboard
     public function getSingleCircuitTrace(): bool
     {
         return $this->single_circuit_trace;
+    }
+
+    public function hasDamagedTiles(): bool
+    {
+        return array_any($this->map, function($row) {
+            $str = implode('', $row);
+            return strpos(haystack: $str, needle: Trace::DAMAGED->value) !== false;
+        });
     }
 
     /** @return array<int, Trace> */
@@ -867,6 +880,16 @@ class Mainboard
         $this->single_circuit_trace = $valid;
     }
 
+    public function setCharStats(array $cs): void
+    {
+        foreach($cs as $k=>$v) $this->char_stats[$k] = $v;
+    }
+
+    public function setPotentialTilesCount(int $ptc): void
+    {
+        $this->potential_tiles_count = $ptc;
+    }
+
     private function setTileByTile(): void
     {
         $tiles = $this->getDamagedTiles();
@@ -896,6 +919,9 @@ class Mainboard
 
             $snapshot = [];
             foreach(range(0, $this->rows-1) as $r) $snapshot[] = sprintf("%s", $this->getRowAsString($r));
+            $validator = new MainboardChild($snapshot);
+            $validator->setCharStats($this->getStats());
+            $validator->setPotentialTilesCount($this->getPotentialTilesCount());
 
             $found = false;
             $gen = $this->solveWithRegionSolutions();
@@ -905,7 +931,6 @@ class Mainboard
                 $gen->next();
 
                 // apply regional solution by incremental trace price
-                $validator = new MainboardChild($snapshot);
                 while(($region_traces = array_shift($possible_traces)) !== null) {
                     foreach($region_traces as $reg_trace) {
                         //print_r($reg_trace);
@@ -982,8 +1007,7 @@ class Mainboard
         if ($this->getSingleCircuitTrace() === true) return true;
 
         $moves = $this->getSingleCiruitPathMoves(ExplorationMode::VALIDATION);
-        $this->stats();
-        return !isset($this->char_stats[Trace::DAMAGED->value]) && count($moves) === $this->getPotentialTilesCount();
+        return !$this->hasDamagedTiles() && count($moves) === $this->getPotentialTilesCount();
     }
 }
 
