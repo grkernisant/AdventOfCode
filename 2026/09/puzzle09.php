@@ -111,6 +111,9 @@ class Mainboard
     private array $char_stats = [];
     private readonly int $potential_tiles_count;
     private bool $single_circuit_trace = false;
+    private array $map_neighbors_cache = [];
+    private array $can_connect_cache = [];
+
 
     /** @var array<int, Region> */
     private array $regions = [];
@@ -188,7 +191,7 @@ class Mainboard
             ? $src instanceof Trace ? $src : Trace::from($src)
             : Trace::from((string) $this->getMap($p));
 
-        $n = $this->getMapNeighbors($p, all: true);
+        $n = $this->getMapNeighborsFromCache($p, all: true);
         // neighbor exists?
         if (!isset($n[$dir->value])) {
             return $this->canConnectToOutOfBounds($p, $n, $dir, $_src);
@@ -196,7 +199,11 @@ class Mainboard
 
         // connecting to ...
         $next_trace = Trace::from((string) $this->getMap($n[$dir->value]));
-        return match($next_trace) {
+
+        $cache_key = $this->canConnectCacheKey($p, $dir, $_src, $next_trace);
+        if (isset($this->can_connect_cache[$cache_key])) return $this->can_connect_cache[$cache_key];
+
+        $this->can_connect_cache[$cache_key] = match($next_trace) {
             Trace::DAMAGED => true, // everything connects to damaged
             Trace::OBSTRUCTION => $this->canConnectToObstacle($_src, $dir),
             Trace::HORIZONTAL => $this->canConnectToHorizontal($_src, $dir),
@@ -206,6 +213,12 @@ class Mainboard
             Trace::CORNER_BOTTOM_RIGHT => $this->canConnectToCornerBottomRight($_src, $dir),
             Trace::CORNER_BOTTOM_LEFT => $this->canConnectToCornerBottomLeft($_src, $dir),
         };
+        return $this->can_connect_cache[$cache_key];
+    }
+
+    public function canConnectCacheKey(Point $p, Direction $dir, Trace $src, Trace $dst): string
+    {
+        return sprintf("canConnect%s[%s,%s]", $p->toKey("{$dir->name}@"), $src->value, $dst->value);
     }
 
     public function canConnectOrthogonally(Point $p, Trace | string | null $src = null): bool {
@@ -314,7 +327,10 @@ class Mainboard
         $next_p = $p->addVector($vector);
 
         if (!$this->isOutOfBounds($next_p) || isset($neighbors[$dir->value])) {
-            throw new LogicException("Location is not out of bounds!");
+            $n_value = isset($neighbors[$dir->value])
+                ? sprintf("[%s]", $neighbors[$dir->value])
+                : '';
+            throw new LogicException("Location ({$next_p->toKey()}{$n_value}) is not out of bounds!");
         }
 
         return match($dir) {
@@ -426,7 +442,7 @@ class Mainboard
                 $accesses[$n] = array_reduce(
                     $perimeter,
                     function($carry, $item) use($bounds, $n) {
-                        $neighbors = $this->getMapNeighbors($item);
+                        $neighbors = $this->getMapNeighborsFromCache($item);
                         if ($item->x === $bounds[$n]->min_x && isset($neighbors['w'])) {
                             $external = Trace::from($this->getMap($neighbors['w']));
                             if (in_array($external, Trace::connectsToEast())) {
@@ -496,6 +512,19 @@ class Mainboard
                 );
             }
         }
+    }
+
+    public function getMapNeighborsFromCache(Point|int $x, int | bool | null $y = null, bool | null $all = false): mixed
+    {
+        $_x = $x instanceof Point ? $x->getX() : $x;
+        $_y = $x instanceof Point ? $x->getY() : $y;
+        $_all = is_bool($y) ? $y : ($all ?? false);
+
+        $cache_key = sprintf("(%d,%d,%b)", $_x, $_y, $_all);
+        if(isset($this->map_neighbors_cache[$cache_key])) return $this->map_neighbors_cache[$cache_key];
+
+        $this->map_neighbors_cache[$cache_key] = $this->getMapNeighbors($_x, $_y, $_all);
+        return $this->map_neighbors_cache[$cache_key];
     }
 
     private function getSingleCiruitPathMoves(ExplorationMode $exploration_mode): array
