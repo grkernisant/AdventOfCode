@@ -1282,7 +1282,8 @@ class Region
         $translated_p = $p->addVector($this->ref_vector);
         if (!$this->smallboard->canConnectOrthogonally($translated_p, $next_trace)) return false;
 
-        $damaged = $this->smallboard->getDamagedTiles($this->getPointsTranslated());
+        $neighbors = $this->smallboard->getMapNeighborsFromCache($translated_p);
+        $damaged = $this->smallboard->getDamagedTiles($neighbors);
         if (empty($damaged)) return true; // small board filled :D
 
         // still possible to fill?
