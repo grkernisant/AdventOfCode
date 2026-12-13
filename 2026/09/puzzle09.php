@@ -3,7 +3,7 @@
 declare(strict_types=1);
 error_reporting(E_ALL);
 ini_set('memory_limit', '4G');
-set_time_limit(20);
+set_time_limit(45);
 
 require_once __DIR__ . '/../utils.php';
 
@@ -345,77 +345,40 @@ class Mainboard
     {
         $damaged = $this->getDamagedTiles();
         if (!empty($damaged)) {
-            // sort by XY
-            usort($damaged, [Point::class, 'sortByXY']);
-            // first pass
-            $regions = array_reduce(
-                $damaged,
-                function($carry, $item) {
-                    if (!empty($carry)) {
-                        $found = false;
-                        $i = 0;
-                        $l = count($carry);
-                        while ($i < $l && !$found) {
-                            // find a shared neighbor
-                            $region = $carry[$i];
-                            $self = $this;
-                            $found = array_find($region, function($p) use($self, $item) {
-                                $neighbors = $self->getMapNeighbors($p);
-                                return array_find($neighbors, fn($n) => $n->toKey() === $item->toKey());
-                            });
-                            if ($found) {
-                                // inside known region
-                                $carry[$i][] = $item;
-                                break;
-                            }
-                            $i++;
+            $visited = [];
+            $regions = [];
+            $offsets = [
+                Direction::OFFSET_NORTH,
+                Direction::OFFSET_EAST,
+                Direction::OFFSET_SOUTH,
+                Direction::OFFSET_WEST
+            ];
+
+            // group damage tiles by regions
+            foreach ($damaged as $start_key => $start_point) {
+                if (isset($visited[$start_key])) continue;
+
+                $visited[$start_key] = true;
+                $queue = [$start_point];
+                $head = 0;
+                $region = [];
+
+                while ($head < count($queue)) {
+                    $current_point = $queue[$head++];
+                    $region[] = $current_point;
+                    foreach ($offsets as [$delta_x, $delta_y]) {
+                        $neighbor_x = $current_point->x + $delta_x;
+                        $neighbor_y = $current_point->y + $delta_y;
+                        $neighbor_key = "($neighbor_x,$neighbor_y)";
+                        if (isset($damaged[$neighbor_key]) && !isset($visited[$neighbor_key])) {
+                            $visited[$neighbor_key] = true;
+                            $queue[] = $damaged[$neighbor_key];
                         }
-
-                        // new region
-                        if (!$found) $carry[] = [$item];
-                    }
-
-                    if (empty($carry)) {
-                        // new region
-                        $carry[] = [$item];
-                    }
-
-                    return $carry;
-                },
-                []
-            );
-
-            // can regions be merged?
-            if (count($regions) > 1) {
-                $i = 0;
-                $j = count($regions) - 1;
-                while ($i < $j) {
-                    $self = $this;
-                    $merge = array_find(
-                        $regions[$j],
-                        function($point) use($self, $regions, $i) {
-                            $neighbors = $self->getMapNeighbors($point);
-                            return array_any(
-                                $neighbors,
-                                fn($neighbor) => array_find($regions[$i], fn($region_p) => $region_p->toKey() === $neighbor->toKey())
-                            );
-                        }
-                    );
-                    if ($merge) {
-                        array_splice($regions[$i], count($regions[$i]), 0, $regions[$j]);
-                        unset($regions[$j]);
-                        $regions = array_values($regions);
-                        $i = 0;
-                        $j = count($regions) - 1;
-                    } else {
-                        $j--;
-                    }
-
-                    if ($j == $i && $j+1 < count($regions)-1) {
-                        $i++;
-                        $j = count($regions) - 1;
                     }
                 }
+
+                usort($region, [Point::class, 'sortByXY']);
+                $regions[] = $region;
             }
             Logger::log('regions', sprintf("There are %d regions", count($regions)), true);
             $accesses = [];
