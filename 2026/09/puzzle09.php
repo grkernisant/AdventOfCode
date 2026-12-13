@@ -1090,7 +1090,221 @@ class Mainboard
 
     private function solveWithRegionSolutions(): Generator
     {
-        yield from $this->iterateThroughRegionalSolutions(0, []);
+        $rows = $this->rows;
+        $cols = $this->cols;
+        $parent = range(0, $rows * $cols - 1);
+        $find = function(int $x) use (&$parent): int {
+            while ($parent[$x] !== $x) {
+                $parent[$x] = $parent[$parent[$x]];
+                $x = $parent[$x];
+            }
+            return $x;
+        };
+
+        // Contract fixed tiles into connected components
+        for ($y = 0; $y < $rows; $y++) {
+            for ($x = 0; $x < $cols; $x++) {
+                $ch = (string) $this->map[$y][$x];
+                if ($ch === '#' || $ch === '.') continue;
+                $id = $y * $cols + $x;
+                $m = Trace::maskFromChar($ch);
+                if (($m & 2) !== 0 && $x + 1 < $cols) {
+                    $nch = (string) $this->map[$y][$x + 1];
+                    if ($nch !== '.' && $nch !== '#' && (Trace::maskFromChar($nch) & 8) !== 0) {
+                        $ra = $find($id);
+                        $rb = $find($id + 1);
+                        if ($ra !== $rb) $parent[$rb] = $ra;
+                    }
+                }
+                if (($m & 4) !== 0 && $y + 1 < $rows) {
+                    $nch = (string) $this->map[$y + 1][$x];
+                    if ($nch !== '.' && $nch !== '#' && (Trace::maskFromChar($nch) & 1) !== 0) {
+                        $ra = $find($id);
+                        $rb = $find($id + $cols);
+                        if ($ra !== $rb) $parent[$rb] = $ra;
+                    }
+                }
+            }
+        }
+
+        $fixed_roots = [];
+        for ($y = 0; $y < $rows; $y++) {
+            for ($x = 0; $x < $cols; $x++) {
+                $ch = (string) $this->map[$y][$x];
+                if ($ch !== '#' && $ch !== '.') {
+                    $fixed_roots[$find($y * $cols + $x)] = true;
+                }
+            }
+        }
+
+        // Compress each region's solutions (already sorted by ascending price) by boundary port-pairing
+        $dirs = [[0, -1, 1, 4], [1, 0, 2, 8], [0, 1, 4, 1], [-1, 0, 8, 2]];
+        $region_options = [];
+        foreach ($this->regions as $r_idx => $region) {
+            $pts = $region->getPoints();
+            $pt_set = [];
+            foreach ($pts as $p) {
+                $pt_set[$p->y * $cols + $p->x] = true;
+            }
+
+            $ports = [];
+            foreach ($pts as $p) {
+                $pid = $p->y * $cols + $p->x;
+                foreach ($dirs as [$dx, $dy, $my_bit, $opp_bit]) {
+                    $nx = $p->x + $dx;
+                    $ny = $p->y + $dy;
+                    if ($nx < 0 || $nx >= $cols || $ny < 0 || $ny >= $rows) continue;
+                    $nid = $ny * $cols + $nx;
+                    if (isset($pt_set[$nid])) continue;
+                    $nch = (string) $this->map[$ny][$nx];
+                    if ($nch !== '#' && $nch !== '.' && (Trace::maskFromChar($nch) & $opp_bit) !== 0) {
+                        $ports[] = [$pid, $nid, $my_bit];
+                    }
+                }
+            }
+
+            $by_sig = [];
+            foreach ($region->getSolutions() as $sol) {
+                $loc = [];
+                foreach ($pts as $p) {
+                    $loc[$p->y * $cols + $p->x] = $p->y * $cols + $p->x;
+                }
+                $lfind = function(int $x) use (&$loc): int {
+                    while ($loc[$x] !== $x) {
+                        $loc[$x] = $loc[$loc[$x]];
+                        $x = $loc[$x];
+                    }
+                    return $x;
+                };
+                $internal_cycle = false;
+                foreach ($sol->traces as $st) {
+                    $p = $st->point;
+                    $pid = $p->y * $cols + $p->x;
+                    $m = Trace::maskFromChar($st->trace->value);
+                    if (($m & 2) !== 0 && isset($pt_set[$pid + 1])) {
+                        $a = $lfind($pid);
+                        $b = $lfind($pid + 1);
+                        if ($a === $b) { $internal_cycle = true; break; }
+                        $loc[$b] = $a;
+                    }
+                    if (($m & 4) !== 0 && isset($pt_set[$pid + $cols])) {
+                        $a = $lfind($pid);
+                        $b = $lfind($pid + $cols);
+                        if ($a === $b) { $internal_cycle = true; break; }
+                        $loc[$b] = $a;
+                    }
+                }
+                if ($internal_cycle) continue;
+
+                $groups = [];
+                foreach ($ports as [$pid, $nid, $my_bit]) {
+                    $px = $pid % $cols;
+                    $py = intdiv($pid, $cols);
+                    $k = "($px,$py)";
+                    if ((Trace::maskFromChar($sol->traces[$k]->trace->value) & $my_bit) !== 0) {
+                        $groups[$lfind($pid)][] = $nid;
+                    }
+                }
+
+                $pairs = [];
+                $valid_ports = true;
+                foreach ($groups as $g) {
+                    if (count($g) !== 2) { $valid_ports = false; break; }
+                    $ra = $find($g[0]);
+                    $rb = $find($g[1]);
+                    $pairs[] = $ra <= $rb ? [$ra, $rb] : [$rb, $ra];
+                }
+                if (!$valid_ports) continue;
+
+                usort($pairs, fn($x, $y) => $x[0] <=> $y[0] ?: $x[1] <=> $y[1]);
+                $sig = json_encode($pairs);
+                if (!isset($by_sig[$sig])) {
+                    $by_sig[$sig] = ['pairs' => $pairs, 'traces' => $sol->traces];
+                }
+            }
+            $region_options[$r_idx] = array_values($by_sig);
+        }
+
+        $uf = [];
+        foreach (array_keys($fixed_roots) as $cid) {
+            $uf[$cid] = $cid;
+        }
+
+        $can_apply = function(array $uf, array $pairs, int $remaining_regions, int $comp_count): ?array {
+            $uf_find = function(int $x) use (&$uf): int {
+                while ($uf[$x] !== $x) {
+                    $uf[$x] = $uf[$uf[$x]];
+                    $x = $uf[$x];
+                }
+                return $x;
+            };
+            $p_count = count($pairs);
+            foreach ($pairs as $pi => [$a, $b]) {
+                $ra = $uf_find($a);
+                $rb = $uf_find($b);
+                if ($ra === $rb) {
+                    if ($remaining_regions > 0 || $pi < $p_count - 1 || $comp_count > 1) {
+                        return null;
+                    }
+                } else {
+                    $uf[$rb] = $ra;
+                    $comp_count--;
+                }
+            }
+            return [$uf, $comp_count];
+        };
+
+        $chosen = [];
+        $search = function(array $uf, int $comp_count, array $remaining) use (&$search, &$chosen, $region_options, $can_apply): Generator {
+            while (!empty($remaining)) {
+                $progressed = false;
+                $next_rem = [];
+                $best_idx = null;
+                $best_valid = null;
+                $best_cnt = PHP_INT_MAX;
+                $rem_count = count($remaining);
+                foreach ($remaining as $r_idx) {
+                    $valid = [];
+                    foreach ($region_options[$r_idx] as $opt) {
+                        $res = $can_apply($uf, $opt['pairs'], $rem_count - 1, $comp_count);
+                        if ($res !== null) {
+                            $valid[] = [$opt, $res];
+                        }
+                    }
+                    $cnt = count($valid);
+                    if ($cnt === 0) return;
+                    if ($cnt === 1) {
+                        [$opt, [$uf, $comp_count]] = $valid[0];
+                        $chosen[$r_idx] = $opt['traces'];
+                        $rem_count--;
+                        $progressed = true;
+                        continue;
+                    }
+                    $next_rem[] = $r_idx;
+                    if ($cnt < $best_cnt) {
+                        $best_cnt = $cnt;
+                        $best_idx = $r_idx;
+                        $best_valid = $valid;
+                    }
+                }
+                $remaining = $next_rem;
+                if (!$progressed) {
+                    if (empty($remaining)) break;
+                    $rem_without = array_values(array_filter($remaining, fn($id) => $id !== $best_idx));
+                    foreach ($best_valid as [$opt, [$new_uf, $new_comp_count]]) {
+                        $chosen[$best_idx] = $opt['traces'];
+                        yield from $search($new_uf, $new_comp_count, $rem_without);
+                        unset($chosen[$best_idx]);
+                    }
+                    return;
+                }
+            }
+            if ($comp_count === 1) {
+                yield array_values($chosen);
+            }
+        };
+
+        yield from $search($uf, count($fixed_roots), array_keys($region_options));
     }
 
     private function stats(): void
