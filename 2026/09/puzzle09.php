@@ -108,6 +108,7 @@ class Mainboard
     private array $map = [];
     private readonly int $rows;
     private readonly int $cols;
+    private ?Area $area = null;
     private array $char_stats = [];
     private readonly int $potential_tiles_count;
     private bool $single_circuit_trace = false;
@@ -514,31 +515,47 @@ class Mainboard
         }
     }
 
-    public function getMapNeighborsFromCache(Point|int $x, int | bool | null $y = null, bool | null $all = false): mixed
+    public function getArea(): ?Area
     {
-        $_x = $x instanceof Point ? $x->getX() : $x;
-        $_y = $x instanceof Point ? $x->getY() : $y;
-        $_all = is_bool($y) ? $y : ($all ?? false);
-
-        $cache_key = sprintf("(%d,%d,%b)", $_x, $_y, $_all);
-        if(isset($this->map_neighbors_cache[$cache_key])) return $this->map_neighbors_cache[$cache_key];
-
-        $this->map_neighbors_cache[$cache_key] = $this->getMapNeighbors($_x, $_y, $_all);
-        return $this->map_neighbors_cache[$cache_key];
+        return $this->area;
     }
 
-    private function getSingleCiruitPathMoves(ExplorationMode $exploration_mode): array
+    public function getCols(): int
     {
-        $start_pos = $this->getExplorerStartingPoint();
-        $trace_explorer = new TraceExplorer(
-            parent: $this,
-            position: $start_pos->point,
-            direction: $start_pos->dir,
-            exploration_mode: $exploration_mode
-        );
-        $moves = $trace_explorer->move();
+        return $this->cols;
+    }
 
-        return $moves;
+    public function getDamagedTiles(?array $points = null): array
+    {
+        $damaged = [];
+        if (!empty($points)) {
+            $self = $this;
+            $damaged = array_reduce(
+                $points,
+                function($carry, $item) use ($self) {
+                    if ($self->getMap($item) === Trace::DAMAGED->value) {
+                        $carry[$item->toKey()] = $item;
+                    }
+                    return $carry;
+                },
+                []
+            );
+
+            return $damaged;
+        }
+
+        $rows = range(0, $this->rows - 1);
+        $cols = range(0, $this->cols - 1);
+        foreach($rows as $y) {
+            foreach($cols as $x) {
+                if ($this->map[$y][$x] === Trace::DAMAGED->value) {
+                    $p = new Point($x, $y);
+                    $damaged[$p->toKey()] = $p;
+                }
+            }
+        }
+
+        return $damaged;
     }
 
     public function getExplorerStartingPoint(): mixed
@@ -591,36 +608,17 @@ class Mainboard
         }
     }
 
-    public function getCols(): int
+    public function getMapNeighborsFromCache(Point|int $x, int | bool | null $y = null, bool | null $all = false): mixed
     {
-        return $this->cols;
-    }
+        $_x = $x instanceof Point ? $x->getX() : $x;
+        $_y = $x instanceof Point ? $x->getY() : $y;
+        $_all = is_bool($y) ? $y : ($all ?? false);
 
-    public function getRegionsCount(): array
-    {
-        return array_map(fn($r) => count($r->getPoints()), $this->regions);
-    }
+        $cache_key = sprintf("(%d,%d,%b)", $_x, $_y, $_all);
+        if(isset($this->map_neighbors_cache[$cache_key])) return $this->map_neighbors_cache[$cache_key];
 
-    public function getStats(): array
-    {
-        return $this->char_stats;
-    }
-
-    public function getDamagedTiles(?Area $area = null): array
-    {
-        $rows = range(0, $this->rows - 1);
-        $cols = range(0, $this->cols - 1);
-        $damaged = [];
-        foreach($rows as $y) {
-            foreach($cols as $x) {
-                if ($this->map[$y][$x] === Trace::DAMAGED->value && ($area?->contains($x, $y) ?? true)) {
-                    $p = new Point($x, $y);
-                    $damaged[$p->toKey()] = $p;
-                }
-            }
-        }
-
-        return $damaged;
+        $this->map_neighbors_cache[$cache_key] = $this->getMapNeighbors($_x, $_y, $_all);
+        return $this->map_neighbors_cache[$cache_key];
     }
 
     public function getPotentialTilesCount(): int
@@ -666,6 +664,11 @@ class Mainboard
         return $printable;
     }
 
+    public function getRegionsCount(): array
+    {
+        return array_map(fn($r) => count($r->getPoints()), $this->regions);
+    }
+
     public function getRows(): int
     {
         return $this->rows;
@@ -674,6 +677,25 @@ class Mainboard
     public function getSingleCircuitTrace(): bool
     {
         return $this->single_circuit_trace;
+    }
+
+    private function getSingleCiruitPathMoves(ExplorationMode $exploration_mode): array
+    {
+        $start_pos = $this->getExplorerStartingPoint();
+        $trace_explorer = new TraceExplorer(
+            parent: $this,
+            position: $start_pos->point,
+            direction: $start_pos->dir,
+            exploration_mode: $exploration_mode
+        );
+        $moves = $trace_explorer->move();
+
+        return $moves;
+    }
+
+    public function getStats(): array
+    {
+        return $this->char_stats;
     }
 
     public function hasDamagedTiles(): bool
@@ -903,6 +925,11 @@ class Mainboard
         }
     }
 
+    public function setArea(Area $a): void
+    {
+        $this->area = $a;
+    }
+
     private function setSingleCircuitTrace(bool $valid): void
     {
         $this->single_circuit_trace = $valid;
@@ -1044,6 +1071,7 @@ class Region
     private Vector $ref_vector;
     private ?Point $entry_point = null;
     private ?Direction $entry_direction = null;
+    private array $points_translated = [];
     private array $visited_checks;
     private array $solutions = [];
     private string $solutions_price_weight = "0";
@@ -1064,8 +1092,10 @@ class Region
             -1 * $this->origin->getY()
         );
         $this->visited_checks = array_map(fn($p) => $p->addVector($this->ref_vector)->toKey(), $this->points);
+        $this->points_translated = array_map(fn($p) => $p->addVector($this->ref_vector), $this->points);
 
         $this->smallboard = new MainboardChild($this->initial_input);
+        $this->smallboard->setArea($this->area->addVector($this->ref_vector));
     }
 
     public function __toString(): string
@@ -1210,6 +1240,11 @@ class Region
         return $this->points;
     }
 
+    public function getPointsTranslated(): array
+    {
+        return $this->points_translated;
+    }
+
     public function getSolution(): Generator
     {
         $total_solutions = count($this->solutions);
@@ -1247,7 +1282,7 @@ class Region
         $translated_p = $p->addVector($this->ref_vector);
         if (!$this->smallboard->canConnectOrthogonally($translated_p, $next_trace)) return false;
 
-        $damaged = $this->smallboard->getDamagedTiles($this->getArea());
+        $damaged = $this->smallboard->getDamagedTiles($this->getPointsTranslated());
         if (empty($damaged)) return true; // small board filled :D
 
         // still possible to fill?
